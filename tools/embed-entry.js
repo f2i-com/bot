@@ -10,16 +10,24 @@ import { version } from "../package.json";
 const script = typeof document === "undefined" ? null : document.currentScript;
 const packedConfig = globalThis.__BOT_COMPUTER_AUTO_CONFIG__;
 const packedVoice = globalThis.__BOT_COMPUTER_EMBEDDED_WASM_GZ__;
+const packedNeural = HAS_SPEECH && globalThis.__BOT_COMPUTER_EMBEDDED_NEURAL_GZ__;
 if (packedConfig) delete globalThis.__BOT_COMPUTER_AUTO_CONFIG__;
 if (packedVoice) delete globalThis.__BOT_COMPUTER_EMBEDDED_WASM_GZ__;
+if (HAS_SPEECH && packedNeural) delete globalThis.__BOT_COMPUTER_EMBEDDED_NEURAL_GZ__;
 
 const sdk = {
   version,
   mount(config = {}) {
-    const wasmUrl = config.wasmUrl || (script?.src ? new URL("../vendor/tts/tts.wasm", script.src).href : "./tts.wasm");
-    return mountBotWidget({ ...config, wasmUrl }, {
+    // Hosted runtimes live in /embed/. The downloadable SDK keeps all files together.
+    if (HAS_SPEECH && !packedVoice && !config.wasmUrl && script?.src) {
+      const src = new URL(script.src);
+      const path = /\/embed\/[^/]+$/.test(src.pathname) ? __BC_HOSTED_WASM__ : "./tts.wasm";
+      config = { ...config, wasmUrl: new URL(path, src).href };
+    }
+    return mountBotWidget(config, {
       bindTTSFn: HAS_SPEECH ? bindTTS : null,
       embeddedWasmGzBase64: packedVoice,
+      embeddedNeuralGzBase64: packedNeural,
     });
   },
 };
@@ -37,16 +45,17 @@ function autoBoot() {
   if (!script) return;
   const ds = script.dataset;
   if (ds.nomount === "true" || ds.manual === "true") return;
-  if (!["config", "name", "aiml", "wasm", "autostart", "customize", "renderMode", "speech", "chat"].some(key => ds[key] !== undefined)) return;
+  if (!["config", "name", "aiml", "wasm", "neural", "voiceEngine", "autostart", "customize", "renderMode", "speech", "chat"].some(key => ds[key] !== undefined)) return;
   let config = {};
   if (ds.config) {
     try { config = JSON.parse(ds.config); }
     catch (error) { console.warn("[bot.computer] Invalid JSON in data-config:", error); }
   }
-  for (const key of ["name", "role", "company", "greeting", "position", "size", "renderMode"]) {
+  for (const key of ["name", "role", "company", "greeting", "position", "size", "renderMode", "voiceEngine"]) {
     if (ds[key]) config[key] = ds[key];
   }
   if (ds.wasm) config.wasmUrl = ds.wasm;
+  if (ds.neural) config.neuralUrl = ds.neural;
   if (ds.aiml) config.aimlUrl = ds.aiml;
   if (ds.customize !== undefined) config.allowVisitorCustomization = ds.customize === "true";
   if (ds.chat !== undefined) config.chatEnabled = ds.chat !== "false";

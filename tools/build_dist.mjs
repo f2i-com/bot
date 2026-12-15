@@ -1,5 +1,5 @@
 // Builds the complete upload-ready static website (`dist/site/`) and release bundles (`dist/*.zip`,
-// `dist/bot-embed.js`, `dist/tts.wasm`, `dist/bot-sample-self-contained.js`) for https://bot.computer.
+// `dist/bot-embed.js`, `dist/tts.wasm`, `dist/neural.ttsn`, `dist/bot-sample-self-contained.js`) for https://bot.computer.
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { AVATAR_PRESETS } from "../src/avatar-renderer.js";
 import { STARTER_AIML_PACKS, appendAimlRule } from "../src/aiml-engine.js";
 import { embedRuntimeName } from "../src/embed-profile.js";
+import { packBotData } from "../src/embed-builder.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const distDir = path.join(root, "dist");
@@ -65,10 +66,13 @@ copyRecursive(path.join(root, "vendor"), path.join(siteDir, "vendor"));
 // 3. Copy standalone release assets & generate pre-packed 1-file self-contained companion JS
 const embedRuntimeSrc = fs.readFileSync(path.join(root, "embed", "bot-embed.js"), "utf8");
 const rawWasmBytes = fs.readFileSync(path.join(root, "vendor", "tts", "tts.wasm"));
+const rawNeuralBytes = fs.readFileSync(path.join(root, "vendor", "tts", "neural.ttsn"));
 const wasmGzB64 = zlib.gzipSync(rawWasmBytes, { level: 9 }).toString("base64");
+const neuralGzB64 = zlib.gzipSync(rawNeuralBytes, { level: 9 }).toString("base64");
 
 fs.copyFileSync(path.join(root, "embed", "bot-embed.js"), path.join(distDir, "bot-embed.js"));
-fs.copyFileSync(path.join(root, "vendor", "tts", "tts.wasm"), path.join(distDir, "tts.wasm"));
+fs.writeFileSync(path.join(distDir, "tts.wasm"), rawWasmBytes);
+fs.writeFileSync(path.join(distDir, "neural.ttsn"), rawNeuralBytes);
 
 const installationBrain = appendAimlRule(STARTER_AIML_PACKS.concierge.xml, {
   pattern: "SHOW ME THE INSTALLATION STEPS",
@@ -89,6 +93,7 @@ const sampleConfig = {
   showCaptions: true,
   autoGreet: false,
   chatStartOpen: false,
+  voiceEngine: "neural",
   voice: AVATAR_PRESETS[0].voiceOverrides,
   avatar: AVATAR_PRESETS[0].avatar,
   aimlXml: appendAimlRule(installationBrain, {
@@ -103,13 +108,10 @@ const sampleConfig = {
 const selfContainedSample = [
   `/*!`,
   ` * bot.computer — Pre-built 100% Self-Contained Sample Companion (Aria)`,
-  ` * Includes Rigged 3D avatar and canvas fallback + AIML 2.0 XML Brain + Gzipped tts.wasm inside a single JS file.`,
+  ` * Includes a rigged 3D avatar, canvas fallback, AIML brain and offline neural voice.`,
   ` * Usage: <script src="./bot-sample-self-contained.js" defer></script>`,
   ` */`,
-  `(function(){`,
-  `  globalThis.__BOT_COMPUTER_EMBEDDED_WASM_GZ__ = "${wasmGzB64}";`,
-  `  globalThis.__BOT_COMPUTER_AUTO_CONFIG__ = ${JSON.stringify(sampleConfig, null, 2).replace(/<\//g, "<\\/")};`,
-  `})();`,
+  packBotData(sampleConfig, wasmGzB64, neuralGzB64),
   fs.readFileSync(path.join(root, "embed", embedRuntimeName(sampleConfig)), "utf8"),
 ].join("\n");
 
@@ -250,6 +252,7 @@ const sdkZipBuf = createZipBuffer([
     name, data: fs.readFileSync(path.join(root, "embed", name)),
   })),
   { name: "tts.wasm", data: rawWasmBytes },
+  { name: "neural.ttsn", data: rawNeuralBytes },
   { name: "bot-sample-self-contained.js", data: Buffer.from(selfContainedSample, "utf8") },
   { name: "concierge.aiml", data: Buffer.from(sampleConfig.aimlXml, "utf8") },
   { name: "demo.html", data: Buffer.from(sdkDemoHtml, "utf8") },
@@ -268,5 +271,6 @@ console.log(
     `  - dist/bot-computer-embed-sdk.zip     (${(sdkZipBuf.length / 1024).toFixed(0)} KB — standalone website embed kit)\n` +
     `  - dist/bot-embed.js                   (${(Buffer.byteLength(embedRuntimeSrc) / 1024).toFixed(0)} KB — Shadow DOM embed runtime)\n` +
     `  - dist/bot-sample-self-contained.js   (${(Buffer.byteLength(selfContainedSample) / 1024).toFixed(0)} KB — 1-file offline companion)\n` +
-    `  - dist/tts.wasm                       (${(rawWasmBytes.length / 1024).toFixed(0)} KB — 24 kHz vocal-tract synthesizer)`
+    `  - dist/tts.wasm                       (${(rawWasmBytes.length / 1024).toFixed(0)} KB — 24 kHz speech engine)\n` +
+    `  - dist/neural.ttsn                    (${(rawNeuralBytes.length / 1024).toFixed(0)} KB — neural voices and sounds)`
 );

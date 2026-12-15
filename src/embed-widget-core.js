@@ -1,9 +1,10 @@
 // Embeddable Website Companion Widget Core for bot.computer.
 // Supports both ES module import inside the studio preview AND standalone bundling into `embed/bot-embed.js`
-// (including 100% self-contained single-file downloads with gzipped base64 `tts.wasm` baked inside).
+// (including self-contained downloads with compressed speech assets).
 
 import { LiveAvatar } from "./turntable/live-avatar.js";
 import { HAS_WEBGL, HAS_SPEECH, HAS_CHAT, HAS_BASE_BRAIN, FULL_SDK } from "./embed-capabilities.js";
+import { enableNeuralVoice, loadNeuralBytes } from "./voice-engine.js";
 import { createVisitorCustomizer, visitorLookKey } from "./visitor-customizer.js";
 import { createPageShowcase } from "./page-showcase.js";
 import {
@@ -50,7 +51,7 @@ function decodeBase64ToBytes(b64) {
   return out;
 }
 
-let cachedTtsBindingPromise = new Map();
+const cachedTtsBindingPromise = new Map();
 
 /**
  * Loads `tts.wasm` from either:
@@ -105,7 +106,20 @@ export async function loadTtsEngine({ wasmUrl, wasmBytes, embeddedWasmGzBase64, 
   })();
 
   cachedTtsBindingPromise.set(cacheKey, promise);
+  promise.catch(() => cachedTtsBindingPromise.delete(cacheKey));
   return promise;
+}
+
+function loadWidgetModel(config, options) {
+  if (options.neuralBytes) return options.neuralBytes;
+  if (options.embeddedNeuralGzBase64) {
+    return gunzipBytes(decodeBase64ToBytes(options.embeddedNeuralGzBase64));
+  }
+  if (config.neuralUrl) return loadNeuralBytes(config.neuralUrl);
+  const wasm = new URL(config.wasmUrl || "./tts.wasm", document.baseURI);
+  const model = new URL("neural.ttsn", wasm);
+  if (wasm.searchParams.has("v")) model.searchParams.set("v", wasm.searchParams.get("v"));
+  return loadNeuralBytes(model.href);
 }
 
 const WIDGET_CSS = `
@@ -193,7 +207,6 @@ button:focus-visible,
 /* Avatar Stage */
 .bc-stage-wrap {
   position: relative;
-  pointer-events: auto;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -201,6 +214,7 @@ button:focus-visible,
 }
 .bc-stage-slot { display: contents; }
 .bc-stage-card {
+  pointer-events: auto;
   position: relative;
   width: var(--bc-w, 168px);
   height: var(--bc-h, 204px);
@@ -274,7 +288,6 @@ button:focus-visible,
   line-height: 1.42;
   box-shadow: 0 8px 22px rgba(0,0,0,0.24);
   border: 1px solid rgba(255,255,255,0.12);
-  pointer-events: auto;
   opacity: 0;
   transform: translateY(6px);
   transition: opacity 0.18s ease, transform 0.18s ease;
@@ -284,6 +297,7 @@ button:focus-visible,
   left: 0;
 }
 .bc-caption.visible {
+  pointer-events: auto;
   opacity: 1;
   transform: translateY(0);
 }
@@ -321,6 +335,7 @@ button:focus-visible,
 
 /* Stage Mini Controls Dock */
 .bc-controls {
+  pointer-events: auto;
   margin-top: 6px;
   display: inline-flex;
   align-items: center;
@@ -686,6 +701,19 @@ button:focus-visible,
   .bc-controls { gap: 2px; }
   .bc-controls .bc-btn { padding: 0 6px; }
 }
+/* Keep the input and avatar in view on short landscape screens. */
+@media (max-height: 540px) {
+  .bc-messages { min-height: 0; }
+  .bc-chips { max-height: 52px; overflow-y: auto; }
+}
+@media (max-width: 640px) and (max-height: 490px) {
+  .bc-root.chat-is-open:not(.is-guiding,.customizing) .bc-stage-wrap { flex-direction: row; gap: 8px; }
+  .bc-root.chat-is-open:not(.is-guiding,.customizing) .bc-stage-card { width: 62px; height: 72px; }
+  .bc-root.chat-is-open:not(.is-guiding,.customizing) .bc-stage-card.shape-circle { height: 62px; }
+  .bc-root.chat-is-open .bc-chat:not(.bc-customizer) { max-height: calc(100dvh - 112px - env(safe-area-inset-bottom, 0px)); }
+  .bc-root.chat-is-open .bc-controls .bc-btn { padding: 0 6px; }
+  .bc-root.chat-is-open .bc-look-toggle span { display: none; }
+}
 
 ${HAS_CHAT ? `
 .bc-guide-layer { position: fixed; inset: 0; pointer-events: none; z-index: 2147483001; overflow: hidden; }
@@ -715,6 +743,7 @@ ${HAS_CHAT ? `
 }
 .bc-root.is-guiding :is(.bc-chat, .bc-controls, .bc-caption, .bc-unmute-prompt) { display: none; }
 .bc-root.is-guiding .bc-guide-summary {
+  pointer-events: auto;
   display: grid; min-width: 0; flex: 1; gap: 3px;
   font: 13px/1.35 system-ui, sans-serif;
 }
@@ -840,6 +869,7 @@ export async function mountBotWidget(userConfig = {}, internalOpts = {}) {
     rememberChat: true, // keep the conversation when the visitor moves to another page (this tab only)
     persona: null, // a personality: "bubbly", "grumpy", ... or an object (see persona.js); null for none
     wasmUrl: "./tts.wasm",
+    voiceEngine: "neural",
     aimlUrl: "",
     aimlXml: !FULL_SDK || userConfig.aimlUrl ? "" : STARTER_AIML_PACKS.concierge.xml,
     voice: { gender: "female", pitchHz: 192, speed: 1.05, expressiveness: 1.06 },
@@ -1037,6 +1067,7 @@ ${HAS_CHAT ? `        <div class="bc-guide-summary">
 
   const STATUS_READY = "Ready";
   const setSpeakBtn = (playing) => {
+    speakBtn.title = playing ? "Stop speaking" : config.speechEnabled ? "Speak the greeting" : "Show the greeting";
     speakBtn.innerHTML = `${playing ? ICONS.stop : ICONS.play}<span>${playing ? "Stop" : config.speechEnabled ? "Speak" : "Greet"}</span>`;
   };
 
@@ -1059,7 +1090,6 @@ ${HAS_CHAT ? `        <div class="bc-guide-summary">
   syncStageShape();
   if (!config.speechEnabled) {
     muteBtn.style.display = "none";
-    speakBtn.title = "Show the greeting";
     setSpeakBtn(false);
   }
 
@@ -1239,7 +1269,7 @@ ${HAS_CHAT ? `        <div class="bc-guide-summary">
     silentCueStartMs = 0;
     setAvatarMood(anim, restingMood());
     setSpeakBtn(false);
-    if (ttsVoice) headStatusEl.textContent = STATUS_READY;
+    headStatusEl.textContent = STATUS_READY;
   }
 
   // Word-synced captions. tts.wasm reports lowercase word timings; when the count lines up with the
@@ -1285,22 +1315,36 @@ ${HAS_CHAT ? `        <div class="bc-guide-summary">
   let enginePromise;
   function requestVoice() {
     if (HAS_SPEECH && config.speechEnabled) {
-      enginePromise ??= loadTtsEngine({
+      if (enginePromise) return enginePromise;
+      const pending = loadTtsEngine({
         wasmUrl: config.wasmUrl,
         wasmBytes: internalOpts.wasmBytes,
         embeddedWasmGzBase64: internalOpts.embeddedWasmGzBase64 || globalThis.__BOT_COMPUTER_EMBEDDED_WASM_GZ__,
         bindTTSFn: internalOpts.bindTTSFn,
-      }).then(({ TTS }) => {
-        if (destroyed) return null;
-        ttsVoice = new TTS(config.voice || "female");
-        config.voice = ttsVoice.settings;
-        return ttsVoice;
+      }).then(async ({ TTS }) => {
+        if (destroyed || pending !== enginePromise) return null;
+        const voice = new TTS();
+        try {
+          if (config.voiceEngine !== "classic") {
+            await enableNeuralVoice(voice, () => loadWidgetModel(config, internalOpts));
+          }
+          // The studio may change speakers, switch engines or unmount during a download.
+          if (destroyed || pending !== enginePromise) return null;
+          config.voice = voice.configure(config.voice || "female");
+          ttsVoice = voice;
+          return voice;
+        } finally {
+          if (voice !== ttsVoice) voice.free();
+        }
       }).catch(error => {
+        if (destroyed || pending !== enginePromise) return null;
+        enginePromise = null;
         console.error("[bot.computer] TTS engine load error:", error);
         headStatusEl.textContent = "Text only (voice unavailable)";
         return null;
       });
-      return enginePromise;
+      enginePromise = pending;
+      return pending;
     }
     return Promise.resolve(null);
   }
@@ -1321,6 +1365,7 @@ ${HAS_CHAT ? `        <div class="bc-guide-summary">
    * actions of its own.
    */
   async function speakText(rawText, { emote = "", defaultEmote = "", cues = null, cueWords = 0 } = {}) {
+    if (destroyed) return;
     stopSpeech();
     const revision = speechRevision;
     const parsed = cues ? { speechText: String(rawText), cues, wordCount: cueWords } : parseSpeechCues(rawText);
@@ -1338,11 +1383,24 @@ ${HAS_CHAT ? `        <div class="bc-guide-summary">
     // Words, or a sound the voice makes such as "[laugh]": either is something to hear.
     const hasWords = Boolean(stripSpeechTags(parsed.speechText)) || parsed.cues.some((c) => c.sound);
     if (hasWords) unlockAudio();
-    const voice = HAS_SPEECH && config.speechEnabled && hasWords && !isMuted ? ttsVoice || (await requestVoice()) : null;
-    if (destroyed || revision !== speechRevision) return;
+    let voice = null;
+    if (HAS_SPEECH && config.speechEnabled && hasWords && !isMuted && audioCtx) {
+      if (!ttsVoice) {
+        // Let a visitor cancel a pending first utterance while the model downloads.
+        isPlaying = true;
+        setSpeakBtn(true);
+        headStatusEl.textContent = "Loading voice…";
+        await requestVoice();
+        if (destroyed || revision !== speechRevision) return;
+        isPlaying = false;
+        setSpeakBtn(false);
+        if (ttsVoice) headStatusEl.textContent = STATUS_READY;
+      }
+      voice = ttsVoice;
+    }
     if (!voice || isMuted) {
       playCuesSilently();
-      if (!config.speechEnabled && config.showCaptions && hasWords) {
+      if (!isMuted && config.showCaptions && hasWords) {
         captionEl.textContent = stripSpeechTags(parsed.speechText);
         captionEl.classList.add("visible");
         clearTimeout(captionTimer);
@@ -1351,10 +1409,6 @@ ${HAS_CHAT ? `        <div class="bc-guide-summary">
       return;
     }
 
-    if (!audioCtx) {
-      playCuesSilently();
-      return;
-    }
     if (audioCtx.state === "suspended") {
       try {
         await audioCtx.resume();
@@ -1560,9 +1614,11 @@ ${HAS_CHAT ? `        <div class="bc-guide-summary">
     if (destroyed) return;
     if (!document.hidden && !rootEl.classList.contains("is-minimized")) {
       const guidePointer = showcase.refresh();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const cw = Math.max(120, Math.floor((stageCard.clientWidth || dims.w) * dpr));
-      const ch = Math.max(120, Math.floor((stageCard.clientHeight || dims.h) * dpr));
+      // Supersample small faces without stretching them when chat shrinks the stage.
+      const width = stageCard.clientWidth || dims.w;
+      const dpr = Math.min(2, Math.max(window.devicePixelRatio || 1, 256 / width));
+      const cw = Math.round(width * dpr);
+      const ch = Math.round((stageCard.clientHeight || dims.h) * dpr);
       if (canvas.width !== cw || canvas.height !== ch) {
         canvas.width = cw;
         canvas.height = ch;
@@ -1619,8 +1675,9 @@ ${HAS_CHAT ? `        <div class="bc-guide-summary">
   rafId = requestAnimationFrame(tick);
 
   if (config.autoGreet) {
+    const revision = speechRevision;
     requestVoice().then(() => {
-      if (!destroyed && !lastReply && !isPlaying) speakText(config.greeting, { defaultEmote: "wave" });
+      if (!destroyed && revision === speechRevision && !lastReply && !isPlaying) speakText(config.greeting, { defaultEmote: "wave" });
     });
   }
 
@@ -1670,13 +1727,6 @@ ${HAS_CHAT ? `        <div class="bc-guide-summary">
       if (patch.facts !== undefined) config.facts = { ...(patch.facts || {}) };
       const propsChanged = JSON.stringify(botPropsFromConfig()) !== propsBefore;
       if (patch.greeting !== undefined) config.greeting = patch.greeting;
-      if (HAS_SPEECH && patch.speechEnabled !== undefined && config.speechEnabled !== Boolean(patch.speechEnabled)) {
-        config.speechEnabled = Boolean(patch.speechEnabled);
-        stopSpeech();
-        muteBtn.style.display = config.speechEnabled ? "" : "none";
-        speakBtn.title = config.speechEnabled ? "Speak the greeting" : "Show the greeting";
-        setSpeakBtn(false);
-      }
       if (patch.renderMode !== undefined) config.renderMode = patch.renderMode;
       if (patch.eyeTracking !== undefined) config.eyeTracking = patch.eyeTracking;
       if (patch.showCaptions !== undefined) config.showCaptions = patch.showCaptions;
@@ -1706,12 +1756,28 @@ ${HAS_CHAT ? `        <div class="bc-guide-summary">
           try {
             config.voice = ttsVoice.configure(patch.voice);
           } catch {}
-        } else if (typeof patch.voice === "string" || patch.voice.preset) {
+        } else if (typeof patch.voice === "string" || patch.voice.preset ||
+            (patch.voice.gender && config.voice?.gender && patch.voice.gender !== config.voice.gender)) {
           config.voice = patch.voice;
         } else {
           const current = typeof config.voice === "string" ? { preset: config.voice } : config.voice;
           config.voice = { ...current, ...patch.voice };
         }
+      }
+      // Apply any speaker changes through the current engine before replacing it.
+      if (HAS_SPEECH && (
+        (patch.speechEnabled !== undefined && Boolean(patch.speechEnabled) !== config.speechEnabled) ||
+        (patch.voiceEngine !== undefined && patch.voiceEngine !== config.voiceEngine) ||
+        (patch.neuralUrl !== undefined && patch.neuralUrl !== config.neuralUrl)
+      )) {
+        if (patch.speechEnabled !== undefined) config.speechEnabled = Boolean(patch.speechEnabled);
+        if (patch.voiceEngine !== undefined) config.voiceEngine = patch.voiceEngine;
+        if (patch.neuralUrl !== undefined) config.neuralUrl = patch.neuralUrl;
+        stopSpeech();
+        muteBtn.style.display = config.speechEnabled ? "" : "none";
+        enginePromise = null;
+        ttsVoice?.free();
+        ttsVoice = null;
       }
       if (patch.persona !== undefined) {
         config.persona = normalizePersona(patch.persona);

@@ -8,7 +8,7 @@
 
 - **Interactive Body & Face Sculpting**: Drag handles directly on your companion's head, jaw, chin, neck, shoulders, chest, waist, and arms (mouse + mobile touch) or fine-tune proportions via studio sliders.
 - **2D and 3D avatars.** Choose any of the six characters on the homepage and switch between its illustrated and rigged 3D versions. Drag the 3D character to rotate it. In the studio, use **2D sculpt** to reshape it with handles, or **3D turntable** to inspect it from different angles. **Save PNG** exports the current view with a transparent background in either style. **Voice & gestures** opens the speech editor and articulation display below the stage. The export panel has its own **Avatar style** setting. Browsers without WebGL use the 2D renderer automatically.
-- **200 Hz vocal-tract lip sync.** The voice produces 24 kHz audio and nine mouth and tongue measurements every 5 ms. The studio, conversation page and exported bots share the same synthesizer. Version 1.3 adds the Crisp, Elder, Soft and Mellow voices, adjustable phrase-final vocal fry and improved pronunciation of dates, times and version numbers. [TTS v1.3.0 release](https://github.com/f2i-com/tts/releases/tag/v1.3.0)
+- **Neural voices with 200 Hz lip sync.** All six characters, studio previews, conversations and voice-enabled exports use [TTS v1.6.0](https://github.com/f2i-com/tts/releases/tag/v1.6.0) by default. One 4.74 MiB model supplies both voices and 141 vocal sound variants. It runs on the visitor’s CPU and produces 24 kHz audio with mouth and tongue positions every 5 ms. Gestures and captions follow the spoken timing.
 - **AIML 2.0 XML Chatbot Brain**: Turn any companion into an interactive Q&A guide using standard AIML XML (`<pattern>`, `*` / `_` / `#` / `^` wildcards, `<srai>`, `<random>`, `<that>`, `<topic>`, `<set>`/`<get>` memory, `<condition>`, `<emote>`, and `<reply>` quick chips), plus word sets and lookup maps (`<set>` in patterns, `<map>` in templates), arithmetic (`<calc>`), date maths, and rules that can step aside (`<fallback/>`).
 - **Avatar movements and expressions.** Use `[walk]` for a circuit around the stage, `[dance]` for a two-step, `[stretch]` for alternating overhead reaches and `[squat]` for a knee bend. Other cues include `[wave]`, `[wink]`, `[nod]`, `[smile]`, `[laugh]`, `[think]`, `[surprised]`, `[shake]`, `[shrug]`, `[thumbsup]`, `[tilt]` and `[bow]`. Place a cue in a greeting or reply to time it to the words. Visitors can ask “What moves can you do?”, request “Walk then wave”, try “Show me a warm-up”, repeat a routine, or say “Stop moving”. The **Movement studio** starter pack in the Chat tab includes editable movement rules.
 - **A Voice That Laughs, Sighs and Whispers**: The voice makes 53 sounds that are not words, and the avatar acts each one out as it is heard: `[laugh]`, `[chuckle]`, `[giggle]`, `[gasp]`, `[sigh]`, `[yawn]`, `[hmm]`, `[aww]`, `[phew]`, `[whistle]`, `[ahem]`, `[sneeze]` and more. It can also speak while laughing (`[laughing] ... [/laughing]`, or the "Laughing while speaking" slider). The studio has a palette that plays any sound and inserts its tag, and captions say what was heard: "(laughs)".
@@ -20,7 +20,7 @@
 - **Matching That Understands What Was Meant**: Typos, chat shorthand ("whats ur pricing"), stretched words ("heyyy"), other forms of a word ("shipped" for "shipping"), synonyms ("fees" for "pricing", "voucher" for "discount"), everyday phrases ("money back"), several questions in one message ("hours and address?"), and being addressed by name. Wording no pattern anticipated is matched by what it is about, and when two rules fit equally well the bot offers both as "did you mean" suggestions instead of guessing. A reply is computed in about a millisecond, so it appears the moment Send is pressed.
 - **Business Facts, No Rules Needed**: Fill in what you do, opening hours, email, phone, address and pricing, and the bot answers questions about them by itself. Phone numbers are read digit by digit and "Mon-Fri" is spoken as "Monday to Friday", while the chat bubble keeps the original text with clickable links.
 - **Deeper Customisation**: Resting expression (smile, brow mood, eye openness), freckles, age lines, a beauty mark, eyeshadow, separate brow colour, earrings, neckwear (necklace, bow tie, scarf, lanyard), headwear (beanie, cap, headband, beret, headphones, headscarf), glasses including cat-eye and aviators, outfits including a polo, a scoop-neck top, an apron, a graphic tee, a button-up shirt, a cardigan and a zip jacket, hairstyles including twin braids, pigtails, space buns, a mohawk and an optional fringe, more headwear (hair bow, flower, tiara, fedora, chef's hat), a brooch, dimples, eyeliner, a nose stud, eyes of two different colours, extra backdrops, sculpt handles for brows, nose and hips, and "Random face" / "Random style" buttons. Left alone, the avatar makes small movements of its own.
-- **Self-contained export.** Download a single `<name>-bot.js` with your character and the features selected in the studio. The voice-enabled download includes compressed `tts.wasm` and works offline.
+- **Self-contained export.** Download a single `<name>-bot.js` with your character and selected features. The neural export includes compressed copies of both `tts.wasm` and `neural.ttsn` and works offline.
 - **Studio Conveniences**: Undo / redo for the avatar's look (Ctrl+Z, Ctrl+Shift+Z), autosave of your design in the browser, save / load of the full configuration as JSON, a live articulation scope that traces jaw, tongue, lips, nasal and voicing while the bot speaks, a list of your rules with Try / Find / Remove, and a rule checker that points out misspelled `[actions]`, unknown tags, duplicate patterns and `<srai>` links that lead nowhere.
 - **Mobile-First Studio & Embedded Dock**: Sticky docked mobile stage, thumb-friendly bottom navigation bar, touch-scaled sculpt handles, and Shadow-DOM-isolated mobile companion widget.
 
@@ -34,7 +34,13 @@ npm start       # serves https://bot.computer locally at http://localhost:8090/
                 # (the spoken conversation is at http://localhost:8090/conversation/)
 ```
 
-To update the vendored engine from a built TTS checkout, run `npm run sync-tts`. It reads `../tts`, or the checkout specified by `TTS_REPO_DIR`.
+To update the vendored engine from a built TTS checkout, run `npm run sync-tts`. It reads `../tts` or the checkout specified by `TTS_REPO_DIR`. The sync checks that the engine accepts `overlays/neural.ttsn` before copying the pair. When changing versions, update the version in `src/voice-assets.js`, then run `npm run build` and `npm test`.
+
+## Choosing a voice
+
+In the studio’s **Voice** tab, choose **Neural** for natural speech and vocal sounds or **Classic** for a smaller download and detailed vocal fold controls. Try the same greeting in both modes. Both support changes to pitch, speaking rate, pauses, inflection and brightness. Whispers and singing use the physical synthesizer in either mode. Your choice travels with saved designs, WAV recordings, conversations and exports. Older configurations open in Neural mode with their speaker settings intact.
+
+The gallery and studio share one model download. If it fails, speech continues with Classic. Select **Neural** to retry, or select **Classic** to export without the model.
 
 ## Embedding on Any Website
 
@@ -42,12 +48,14 @@ In **Preview and export**, choose the avatar style, size and corner. Enable **Le
 
 - **One file** downloads a script containing the avatar and the selected voice and chat features. Put it beside your HTML page and paste the generated tag before `</body>`.
 - **Hosted embed** gives you one tag containing your design and AIML. The script and speech engine load from the studio where you copied the code. Use a publicly reachable studio for a public site.
-- **Separate files** gives you a local script tag. Upload the files shown beside your page. Selecting voice adds `tts.wasm`, and selecting chat adds a separately editable `.aiml` file.
+- **Separate files** gives you a local script tag. Upload the files shown beside your page. Voice adds `tts.wasm`, Neural also adds `neural.ttsn`, and chat adds a separately editable `.aiml` file.
 - **JavaScript API** provides a mount example you can call from your own page. **Download an offline demo page** packages the current bot into an HTML file you can open directly.
 
 **Embed size.** Select **2D illustration** for a Canvas-only runtime or **3D character** for WebGL with a 2D fallback. Under **Include in the embed**, choose spoken voice, chat and tours, and built-in small talk. Turning off small talk keeps your own AIML rules. Turning off chat omits the AIML interpreter and tours. The studio shows the selected runtime’s raw and gzipped sizes. With hosted or separate files, the browser fetches the speech engine on first use. Turning off voice removes the speech engine from the export altogether.
 
 All installation methods use the selected runtime. The full `embed/bot-embed.js` SDK remains available to sites that switch features dynamically or use the exported authoring libraries. Its script tag accepts `data-render-mode="2d"` and `data-speech="false"`; use a specialized export to also reduce the script download.
+
+The SDK accepts `voiceEngine: "neural"` (default) or `voiceEngine: "classic"` in `BotComputer.mount()` and `updateConfig()`. For script tags use `data-voice-engine="classic"` to skip the model. By default the model loads from beside `tts.wasm`. Set `neuralUrl` or `data-neural` to host it elsewhere. Deploy the engine and model together and allow cross-origin requests if serving them from another domain.
 
 ### Guide visitors to a section or button
 

@@ -1,54 +1,54 @@
 {
   "bot-embed.js": {
-    "bytes": 521252,
-    "gzip": 169507
+    "bytes": 525039,
+    "gzip": 170908
   },
   "bot-2d-voice-chat.js": {
-    "bytes": 397838,
-    "gzip": 121510
+    "bytes": 401147,
+    "gzip": 122737
   },
   "bot-2d-voice-rules.js": {
-    "bytes": 235284,
-    "gzip": 80668
+    "bytes": 238593,
+    "gzip": 81906
   },
   "bot-2d-voice-avatar.js": {
-    "bytes": 158925,
-    "gzip": 54156
+    "bytes": 162203,
+    "gzip": 55360
   },
   "bot-2d-silent-chat.js": {
-    "bytes": 386265,
-    "gzip": 118073
+    "bytes": 387150,
+    "gzip": 118388
   },
   "bot-2d-silent-rules.js": {
-    "bytes": 223711,
-    "gzip": 77262
+    "bytes": 224596,
+    "gzip": 77577
   },
   "bot-2d-silent-avatar.js": {
-    "bytes": 147054,
-    "gzip": 50551
+    "bytes": 147918,
+    "gzip": 50902
   },
   "bot-3d-voice-chat.js": {
-    "bytes": 490369,
-    "gzip": 160653
+    "bytes": 494156,
+    "gzip": 162001
   },
   "bot-3d-voice-rules.js": {
-    "bytes": 327815,
-    "gzip": 119755
+    "bytes": 331602,
+    "gzip": 121150
   },
   "bot-3d-voice-avatar.js": {
-    "bytes": 251394,
-    "gzip": 93363
+    "bytes": 255167,
+    "gzip": 94733
   },
   "bot-3d-silent-chat.js": {
-    "bytes": 478829,
-    "gzip": 157133
+    "bytes": 480183,
+    "gzip": 157686
   },
   "bot-3d-silent-rules.js": {
-    "bytes": 316275,
-    "gzip": 116314
+    "bytes": 317629,
+    "gzip": 116859
   },
   "bot-3d-silent-avatar.js": {
-    "bytes": 239579,
-    "gzip": 89865
+    "bytes": 240890,
+    "gzip": 90374
   }
 }

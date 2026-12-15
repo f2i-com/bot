@@ -37,9 +37,14 @@ export function sampleBodyMotion(anim, nowMs, reducedMotion = motionPreference?.
   const pose = sampleAction(motion.id, reducedMotion ? 0.2 : elapsed / 1000);
   if (reducedMotion) return pose;
 
-  const attack = easeMotion(elapsed / 180);
-  const release = easeMotion(remaining / 240);
-  for (const key of Object.keys(pose)) pose[key] *= release;
+  // Fold the elbow first and unfold it last so a greeting stays inside
+  // the portrait instead of sweeping a straight arm beyond the frame.
+  const wave = motion.id === "wave";
+  const attack = easeMotion(wave ? (elapsed - 50) / 260 : elapsed / 180);
+  const release = easeMotion(remaining / (wave ? 310 : 240));
+  for (const key of Object.keys(pose)) {
+    pose[key] *= wave && key === "rightElbow" ? easeMotion(remaining / 140) : release;
+  }
   if (motion.id === "walk") {
     // A small circuit starts facing the visitor and closes at the exact point
     // it began. The root faces the tangent while the gait continues underneath.
@@ -56,7 +61,7 @@ export function sampleBodyMotion(anim, nowMs, reducedMotion = motionPreference?.
       const previous = from[key] || 0;
       let change = (pose[key] || 0) - previous;
       if (key === "rootYaw") change -= 360 * Math.round(change / 360);
-      pose[key] = previous + change * attack;
+      pose[key] = previous + change * (wave && key === "rightElbow" ? easeMotion(elapsed / 140) : attack);
     }
   }
   return pose;
@@ -152,6 +157,7 @@ export function sampleAvatarMotion(anim, nowMs, { reducedMotion = motionPreferen
   }
   return {
     pose,
+    waving: Boolean(body && anim.bodyMotion?.id === "wave" && !anim.guideDirection && !anim.guideTravel),
     movementSpace: Boolean(body && !anim.guideTravel && !anim.tourPointing),
     presenting: Boolean(anim.guideDirection),
     pointingPan: tourCameraPan(anim.guideDirection),

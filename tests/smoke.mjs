@@ -3,10 +3,13 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { createHash } from "node:crypto";
+import { gunzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 
 import { initSync, TTS } from "../vendor/tts/tts.js";
-import { generateEmbedSnippets } from "../src/embed-builder.js";
+import { buildSelfContainedBotJs, generateEmbedSnippets } from "../src/embed-builder.js";
+import { enableNeuralVoice, loadNeuralBytes } from "../src/voice-engine.js";
+import { NEURAL_URL, TTS_WASM_URL } from "../src/voice-assets.js";
 import { embedRuntimeName } from "../src/embed-profile.js";
 import { sampleAvatarMotion } from "../src/avatar-motion.js";
 import { MeshBuilder } from "../src/turntable/geometry.js";
@@ -110,6 +113,74 @@ assert.ok(maxLipClose > 0.35, `Expected bilabial lip closure (/p, b, m/), got ${
 assert.ok(sawPhone, "Expected active phoneme tracking during utterance");
 assert.ok(anim.lookX > 0.1, "Expected eye-tracking gaze interpolation toward pointer");
 voice.free();
+
+console.log("1a. Testing neural speech, sound cues, timing and offline downloads...");
+{
+  const model = fs.readFileSync(fileURLToPath(NEURAL_URL));
+  const version = fs.readFileSync(path.join(root, "vendor/tts/VERSION"), "utf8").trim();
+  for (const url of [NEURAL_URL, TTS_WASM_URL]) assert.equal(new URL(url).searchParams.get("v"), version);
+  const fetchOriginal = globalThis.fetch;
+  const requests = [];
+  const runtime = "https://studio.example/embed.js";
+  const retry = "https://studio.example/missing.ttsn";
+  globalThis.fetch = async url => {
+    requests.push(url);
+    if (url === retry && requests.length === 1) return new Response("Missing", { status: 404 });
+    if (url === retry || url === NEURAL_URL) return new Response(model);
+    if (url === TTS_WASM_URL) return new Response(wasmBytes);
+    if (url === runtime) return new Response("/* runtime */");
+    throw new Error(`Unexpected voice request: ${url}`);
+  };
+  try {
+    await assert.rejects(loadNeuralBytes(retry), /404/);
+    assert.equal((await loadNeuralBytes(retry)).length, model.length, "A failed fetch can be retried");
+    const speakers = ["female", "male"].map(gender => new TTS(gender));
+    const load = () => loadNeuralBytes(NEURAL_URL);
+    await Promise.all(speakers.map(v => enableNeuralVoice(v, load)));
+    for (const v of speakers) {
+      assert.ok(v.hasOverlay());
+      const line = "Hello. [chuckle] How are you?";
+      const spoken = v.speakScript(line);
+      assert.equal(spoken.sampleRate, 24000);
+      assert.equal(spoken.visemeRate, 200);
+      assert.equal(spoken.visemes.length / 9, spoken.samples.length / 120);
+      assert.ok(spoken.samples.every(Number.isFinite) && spoken.samples.some(s => Math.abs(s) > 0.05));
+      assert.ok(spoken.visemes.every(Number.isFinite));
+      assert.deepEqual(spoken.words.map(w => w.word), ["hello", "[chuckle]", "how", "are", "you"]);
+      const sound = spoken.words[1];
+      const stride = spoken.visemeFields.length;
+      const jaw = spoken.visemeFields.indexOf("jaw");
+      assert.ok(spoken.visemes.some((x, i) => {
+        const seconds = Math.floor(i / stride) / spoken.visemeRate;
+        return i % stride === jaw && seconds > sound.start && seconds < sound.end && x > 0.1;
+      }), "A chuckle moves the jaw during its own audio");
+      assert.ok(spoken.segments.every(segment => segment.gender === v.gender));
+      const parsed = parseSpeechCues("12345 [chuckle] really long one [laugh] and again [chuckle] now it's over.");
+      const expanded = v.speakScript(parsed.speechText);
+      const timeline = buildCueTimeline(expanded, parsed.cues, parsed.wordCount);
+      const performances = expanded.words.filter(w => w.word.startsWith("["));
+      assert.notEqual(expanded.words.length, parsed.wordCount);
+      assert.equal(performances.length, 3);
+      assert.deepEqual(timeline.items.filter(c => c.sound).map(c => c.t), performances.map(w => w.start - 0.04));
+      v.clearOverlay();
+      assert.ok(!v.hasOverlay());
+      assert.notDeepEqual(v.speakScript(line).samples, spoken.samples, "The model changes the rendered audio");
+      v.free();
+    }
+    const urls = { embedJsUrl: runtime };
+    const packed = await buildSelfContainedBotJs({ name: "Neural" }, urls);
+    const unpack = key => gunzipSync(Buffer.from(packed.match(new RegExp(key + ' = "([^"]+)"'))[1], "base64"));
+    assert.deepEqual(unpack("__BOT_COMPUTER_EMBEDDED_WASM_GZ__"), wasmBytes);
+    assert.deepEqual(unpack("__BOT_COMPUTER_EMBEDDED_NEURAL_GZ__"), model);
+    assert.equal(requests.filter(url => url === NEURAL_URL).length, 1, "Voices and export share the model");
+    const classic = await buildSelfContainedBotJs({ voiceEngine: "classic" }, urls);
+    assert.ok(classic.includes("EMBEDDED_WASM") && !classic.includes("EMBEDDED_NEURAL"));
+    const silent = await buildSelfContainedBotJs({ speechEnabled: false }, urls);
+    assert.ok(!silent.includes("EMBEDDED_"));
+  } finally {
+    globalThis.fetch = fetchOriginal;
+  }
+}
 
 // Exercise the release's voice presets and normalization through the studio's speech parser.
 {
@@ -1345,6 +1416,12 @@ assert.equal(typeof sandbox.BotComputer.randomPersona().id, "string");
   assert.ok(snippets.multiFileHtml.includes('src="./bot-embed.js"') && snippets.multiFileHtml.includes('"wasmUrl":"./tts.wasm"'));
   assert.ok(snippets.multiFileHtml.includes('"aimlUrl":"./o-brien-brain.aiml"') && !snippets.multiFileHtml.includes("aimlXml"));
   assert.ok(snippets.sdkJs.includes("aimlXml") && snippets.sdkJs.includes("allowVisitorCustomization"));
+  assert.ok(snippets.hostedHtml.includes("https://studio.example/bots/vendor/tts/neural.ttsn?v="));
+  assert.ok(snippets.sdkJs.includes("neural.ttsn") && snippets.multiFileHtml.includes('"neuralUrl":"./neural.ttsn"'));
+  const classic = generateEmbedSnippets({ ...owner, voiceEngine: "classic" });
+  for (const snippet of [classic.hostedHtml, classic.multiFileHtml, classic.sdkJs]) {
+    assert.ok(snippet.includes("classic") && snippet.includes("tts.wasm") && !snippet.includes("neural.ttsn"));
+  }
 }
 
 // Each Studio choice must pick a real, matching bundle and only the files the site needs.
@@ -1360,6 +1437,7 @@ assert.equal(typeof sandbox.BotComputer.randomPersona().id, "string");
         assert.equal(Buffer.byteLength(runtime), sizes[name].bytes);
         assert.equal(runtime.includes("getShaderParameter"), renderMode === "3d", name);
         assert.equal(runtime.includes("WebAssembly.instantiate"), speechEnabled, name);
+        assert.equal(runtime.includes("tts_load_overlay"), speechEnabled, name);
         assert.equal(runtime.includes("bc-tour-controls"), config.chatEnabled, name);
         assert.equal(runtime.includes("stage_request"), brain === "chat", name);
         assert.ok(!runtime.includes("arctic_slt"), "A configured embed does not need the starter gallery");
@@ -1368,6 +1446,7 @@ assert.equal(typeof sandbox.BotComputer.randomPersona().id, "string");
         assert.equal(hostedHtml.includes("custom_rules_marker"), config.chatEnabled);
         assert.equal(multiFileHtml.includes(".aiml"), config.chatEnabled);
         assert.equal(multiFileHtml.includes("tts.wasm"), speechEnabled);
+        for (const snippet of [hostedHtml, multiFileHtml, sdkJs]) assert.equal(snippet.includes("neural.ttsn"), speechEnabled);
       }
     }
   }
@@ -1414,6 +1493,7 @@ console.log("10. Testing the conversation page: stt.wasm hears, the brain answer
   assert.deepEqual(presets.map((c) => c.id), AVATAR_PRESETS.map((p) => p.id));
   const v = new TTS("female");
   for (const c of presets) {
+    assert.equal(c.voiceEngine, "neural");
     assert.ok(c.persona && c.voice.gender && c.pitchHz > 60 && c.props.about && c.rules === null && c.baseBrain, c.id);
     assert.equal(c.greeting, PRESET_GREETINGS[c.id]);
     const parsed = parseSpeechCues(c.greeting);
@@ -1447,6 +1527,8 @@ console.log("10. Testing the conversation page: stt.wasm hears, the brain answer
   const fakeStorage = (value) => ({ getItem: (key) => (key === STUDIO_KEY ? value : null) });
   const juno = studioCharacter(readStudioDesign(fakeStorage(JSON.stringify(saved))));
   assert.equal(juno.id, YOURS);
+  assert.equal(juno.voiceEngine, "neural", "Existing studio designs get the neural voice");
+  assert.equal(studioCharacter({ ...saved, voiceEngine: "classic" }).voiceEngine, "classic");
   assert.ok(juno.own && juno.name === "Juno" && juno.pitchHz === 101);
   assert.deepEqual(juno.props, { name: "Juno", role: "Barista", company: "Bean There", website: "https://bot.computer", hours: "seven till three, every day", email: "hi@beanthere.test" });
   assert.deepEqual(juno.voice, { gender: "male", preset: "", settings: saved.voice });
@@ -1471,6 +1553,8 @@ console.log("10. Testing the conversation page: stt.wasm hears, the brain answer
   assert.equal(studioCharacter(null), null);
 
   // Captions: written words line up with the words the voice says ("3:30" is three spoken words).
+  assert.deepEqual(alignCaption("Hi! Again.", [{ word: "hi" }, { word: "[chuckle]" }, { word: "again" }]),
+    { labels: ["Hi!", "(chuckles)", "Again."], owner: [0, 1, 2] });
   for (const text of ["It's 3:30 p.m. and we're open!", "Our flat white is $4.50, and the 2-for-1 deal ends Mon.", "[laugh] Ha! Good one."]) {
     const parsed = parseSpeechCues(text);
     const said = v.speakScript(parsed.speechText);

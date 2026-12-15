@@ -710,16 +710,23 @@ export function buildCueTimeline(speech, cues, cueWords = 0) {
   const words = speech?.words || [];
   const n = words.length;
   const duration = speech?.duration || 0;
+  let nextSound = 0;
   const items = (cues || []).map((cue) => {
+    // Match each performed sound to its own timestamp in script order.
+    // Expanding a number or date can shift it by several spoken words.
+    if (cue.sound) {
+      const tag = `[${cue.name}]`;
+      for (let i = nextSound; i < n; i++) {
+        const own = words[i];
+        if (own.word !== tag) continue;
+        nextSound = i + 1;
+        return { ...cue, t: Math.max(0, own.start - 0.04), ms: Math.max(350, (own.end - own.start) * 1000 + 120) };
+      }
+    }
     let idx = cue.word || 0;
     if (cueWords > 0 && n > 0 && cueWords !== n) idx = Math.round((idx / cueWords) * n);
     let t = 0;
     if (n > 0 && idx > 0) t = idx >= n ? Math.max(0, duration - 0.3) : Math.max(0, words[idx].start - 0.08);
-    // A sound the voice performs ("[laugh]") has its own timed entry: the face holds for as long as it lasts.
-    const own = cue.sound && idx < n ? words[idx] : null;
-    if (own && String(own.word).startsWith("[")) {
-      return { ...cue, t: Math.max(0, own.start - 0.04), ms: Math.max(350, (own.end - own.start) * 1000 + 120) };
-    }
     return { ...cue, t };
   });
   items.sort((a, b) => a.t - b.t);
@@ -1876,9 +1883,10 @@ export function drawBotAvatar(ctx, w, h, rawAvatar, anim, nowMs = performance.no
     if (dir === gestureSide && !anim.guideTravel && (waving || anim.emote === "thumbsup")) {
       const raise = waving ? clamp((motion.rightArmLift || 0) / 74, 0, 1) : xv("thumbUp");
       const sweep = waving ? motion.rightWristBend || 0 : 0;
-      elbow.x += (shoulder.x + dir * m.torsoLen * 0.21 - elbow.x) * raise;
+      const reach = clamp(w / (2 * reachScale) - Math.abs(shoulder.x) - 32, 6, m.torsoLen * 0.21);
+      elbow.x += (shoulder.x + dir * reach - elbow.x) * raise;
       elbow.y += (shoulder.y + m.torsoLen * 0.19 - elbow.y) * raise;
-      wrist.x += (shoulder.x + dir * (m.torsoLen * 0.19 + sweep * 0.35) - wrist.x) * raise;
+      wrist.x += (shoulder.x + dir * (reach * 0.9 + sweep * 0.24) - wrist.x) * raise;
       wrist.y += (shoulder.y - m.torsoLen * 0.26 - wrist.y) * raise;
       wristBend = sweep * Math.PI / 180;
       gesture = waving ? "wave" : "thumbsup";
@@ -2634,6 +2642,34 @@ export function drawBotAvatar(ctx, w, h, rawAvatar, anim, nowMs = performance.no
   ctx.lineWidth = 1.25;
   ctx.stroke();
 
+  // Clip the beard to the sculpted jaw before adding parallax to the face.
+  // A separate outline leaves a sliver of skin or slides off when turning.
+  const browRgb = avatar.browColor ? parseHex(avatar.browColor, shadeRgb(hairRgb, 0.85)) : shadeRgb(hairRgb, 0.85);
+  const fhStyle = avatar.facialHair || "none";
+  if (fhStyle === "stubble" || fhStyle === "beard" || fhStyle === "goatee") {
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = rgbStr(browRgb, fhStyle === "stubble" ? 0.22 : 0.88);
+    ctx.beginPath();
+    if (fhStyle === "goatee") {
+      ctx.ellipse(yawX * 0.65, chinY - 9, 16 * m.headScale, 14 * m.headScale, 0, 0, Math.PI * 2);
+    } else {
+      const edge = Math.max(m.cheekW, m.jawW) + 5;
+      const top = 10 * m.headScale;
+      const cheek = 28 * m.headScale + chinDrop * 0.3;
+      const center = yawX * 0.65;
+      const arch = 25 * m.headScale + chinDrop * 0.25;
+      ctx.moveTo(-edge, top);
+      ctx.quadraticCurveTo(-m.jawW + 6, cheek, center - 18 * m.headScale, arch);
+      ctx.quadraticCurveTo(center, arch - 3, center + 18 * m.headScale, arch);
+      ctx.quadraticCurveTo(m.jawW - 6, cheek, edge, top);
+      ctx.lineTo(edge, chinY + 5);
+      ctx.lineTo(-edge, chinY + 5);
+    }
+    ctx.fill();
+    ctx.restore();
+  }
+
   // Earrings hang from the lobes (hidden under long hair, as they would be)
   const earringStyle = avatar.earrings || "none";
   if (earringStyle !== "none" && avatar.earStyle !== "cyber" && headwear !== "headscarf") {
@@ -2755,30 +2791,6 @@ export function drawBotAvatar(ctx, w, h, rawAvatar, anim, nowMs = performance.no
     ctx.fillStyle = rgbStr(shadeRgb(skinDeep, 0.5), 0.82);
     ctx.beginPath();
     ctx.arc(-17.5 * m.headScale, 24.5 * m.headScale - smileLift * 0.5 + chinDrop * 0.2, 1.25 * m.headScale, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Brows and facial hair share one colour: the hair's, unless one was picked
-  const browRgb = avatar.browColor ? parseHex(avatar.browColor, shadeRgb(hairRgb, 0.85)) : shadeRgb(hairRgb, 0.85);
-
-  // Facial Hair (Stubble, Beard, Goatee) — moves seamlessly with mandible jawDrop!
-  const fhStyle = avatar.facialHair || "none";
-  if (fhStyle === "stubble" || fhStyle === "beard" || fhStyle === "goatee") {
-    const beardAlpha = fhStyle === "stubble" ? 0.22 : 0.88;
-    ctx.fillStyle = rgbStr(browRgb, beardAlpha);
-    ctx.beginPath();
-    if (fhStyle === "goatee") {
-      ctx.ellipse(0, chinY - 9, 16 * m.headScale, 14 * m.headScale, 0, 0, Math.PI * 2);
-    } else {
-      const topJawY = 14 * m.headScale;
-      ctx.moveTo(-m.cheekW + 2, topJawY);
-      ctx.quadraticCurveTo(-m.jawW + 6, 28 * m.headScale + chinDrop * 0.3, -18 * m.headScale, 25 * m.headScale + chinDrop * 0.25);
-      ctx.quadraticCurveTo(0, 22 * m.headScale + chinDrop * 0.22, 18 * m.headScale, 25 * m.headScale + chinDrop * 0.25);
-      ctx.quadraticCurveTo(m.jawW - 6, 28 * m.headScale + chinDrop * 0.3, m.cheekW - 2, topJawY);
-      ctx.bezierCurveTo(m.cheekW, 28 * m.headScale, m.jawW + 2, 46 * m.headScale + chinDrop * 0.75, 0, chinY + 3.5);
-      ctx.bezierCurveTo(-m.jawW - 2, 46 * m.headScale + chinDrop * 0.75, -m.cheekW, 28 * m.headScale, -m.cheekW + 2, topJawY);
-      ctx.closePath();
-    }
     ctx.fill();
   }
 
@@ -3009,14 +3021,16 @@ export function drawBotAvatar(ctx, w, h, rawAvatar, anim, nowMs = performance.no
   const isLabiodental = anim.phone === "F" || anim.phone === "V";
   const roundAmt = anim.lipR;
   const spreadAmt = anim.lipS;
-  const closeAmt = isLabiodental ? Math.min(0.68, anim.lipC) : anim.lipC;
+  const closeAmt = clamp(anim.lipC, 0, isLabiodental ? 0.68 : 1);
 
   const halfW = (20.2 + spreadAmt * 8.6 - roundAmt * 7.0 + smileX * 1.8 - xv("frown") * 1.2) * mouthSc;
-  const rawOpen = (1.1 + anim.jaw * 21.0) * (1 - closeAmt * 0.97) * m.headScale;
-  const openH = isLabiodental ? Math.max(2.6 * m.headScale, rawOpen) : Math.max(0.24, rawOpen);
-  const cornerY = my - smileLift * 0.85 + roundAmt * 1.4;
-  const upperInnerY = my - openH * 0.44;
-  const lowerInnerY = my + openH * 0.56;
+  // Match the 3D jaw's neutral offset and let a bilabial seal the mouth
+  // completely. A small rest opening used to flash white teeth on each breath.
+  const rawOpen = 17 * (Math.max(0, anim.jaw - 0.045) + 0.09 * roundAmt) * (1 - closeAmt) ** 1.25;
+  const openH = (isLabiodental ? Math.max(2.6, rawOpen) : rawOpen < 0.85 ? 0 : rawOpen) * m.headScale;
+  const cornerY = my - (1.1 + smileLift) * m.headScale * (1 - 0.8 * roundAmt);
+  const upperInnerY = my - openH * 0.37;
+  const lowerInnerY = my + openH * 0.63;
   const lowerThick = ((isLabiodental ? 4.1 : 5.6) + roundAmt * 2.4 - spreadAmt * 0.8) * lipSc;
   const upperThick = (4.4 + roundAmt * 2.1 - spreadAmt * 0.7) * lipSc;
 
@@ -3026,13 +3040,19 @@ export function drawBotAvatar(ctx, w, h, rawAvatar, anim, nowMs = performance.no
   ctx.ellipse(0, lowerInnerY + lowerThick + 3.0, halfW * 0.52, 2.3, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Inner oral cavity, tongue & incisors (clipped cleanly to lip aperture)
-  if (openH > 0.78) {
+  // Use the same two arcs for the clip and the inner edges of the lips.
+  // Solve for the control height so the middle reaches the sampled opening.
+  const innerArc = (y, dir) => {
+    const controlY = y + (y - cornerY) / 3;
+    const controlX = dir * halfW * (0.48 + 0.32 * roundAmt);
+    ctx.bezierCurveTo(-controlX, controlY, controlX, controlY, dir * halfW, cornerY);
+  };
+  if (openH) {
     ctx.save();
     ctx.beginPath();
-    ctx.moveTo(-halfW + 1.4, cornerY);
-    ctx.quadraticCurveTo(0, upperInnerY - 2.1, halfW - 1.4, cornerY);
-    ctx.quadraticCurveTo(0, lowerInnerY + 2.4, -halfW + 1.4, cornerY);
+    ctx.moveTo(-halfW, cornerY);
+    innerArc(upperInnerY, 1);
+    innerArc(lowerInnerY, -1);
     ctx.closePath();
     ctx.clip();
 
@@ -3057,7 +3077,7 @@ export function drawBotAvatar(ctx, w, h, rawAvatar, anim, nowMs = performance.no
 
     // Upper incisors
     const teethW = halfW * 0.78;
-    const upperTeethBottom = upperInnerY + (3.6 - roundAmt * 1.1) * m.headScale;
+    const upperTeethBottom = upperInnerY + Math.min((3.1 - roundAmt * 1.9) * m.headScale, openH * (isLabiodental ? 0.85 : 0.42));
     ctx.fillStyle = "#f7f6f1";
     ctx.beginPath();
     ctx.roundRect(-teethW, upperInnerY - 5, teethW * 2, Math.max(1, upperTeethBottom - (upperInnerY - 5)), 2.2);
@@ -3073,7 +3093,7 @@ export function drawBotAvatar(ctx, w, h, rawAvatar, anim, nowMs = performance.no
     }
 
     // Lower incisors (move with jawDrop)
-    if (openH > 5.4 * m.headScale && !isLabiodental) {
+    if (openH > 5.4 * m.headScale && !isLabiodental && roundAmt < 0.55) {
       const lowerTeethTop = lowerInnerY - 2.3 * m.headScale + anim.jaw * 1.3;
       ctx.fillStyle = "#eae8e1";
       ctx.beginPath();
@@ -3090,16 +3110,17 @@ export function drawBotAvatar(ctx, w, h, rawAvatar, anim, nowMs = performance.no
   ctx.moveTo(-halfW, cornerY);
   ctx.bezierCurveTo(-halfW * 0.55, upperInnerY - upperThick, -5.2 * mouthSc, upperInnerY - upperThick - 1.6, 0, upperInnerY - upperThick + 0.9);
   ctx.bezierCurveTo(5.2 * mouthSc, upperInnerY - upperThick - 1.6, halfW * 0.55, upperInnerY - upperThick, halfW, cornerY);
-  ctx.quadraticCurveTo(0, upperInnerY - (openH < 0.9 ? 0 : 1.5), -halfW, cornerY);
+  innerArc(upperInnerY, -1);
   ctx.closePath();
   ctx.fill();
 
-  const lowLipOffset = isLabiodental ? -1.8 * m.headScale : 0;
   ctx.fillStyle = rgbStr(lipRgb);
   ctx.beginPath();
   ctx.moveTo(-halfW, cornerY);
-  ctx.quadraticCurveTo(0, lowerInnerY + (openH < 0.9 ? 0.2 : 1.7) + lowLipOffset, halfW, cornerY);
-  ctx.bezierCurveTo(halfW * 0.62, lowerInnerY + lowerThick + lowLipOffset, -halfW * 0.62, lowerInnerY + lowerThick + lowLipOffset, -halfW, cornerY);
+  innerArc(lowerInnerY, 1);
+  const lowerControl = lowerInnerY + lowerThick + (lowerInnerY - cornerY) / 3;
+  const lowerWidth = halfW * (0.62 + 0.21 * roundAmt);
+  ctx.bezierCurveTo(lowerWidth, lowerControl, -lowerWidth, lowerControl, -halfW, cornerY);
   ctx.closePath();
   ctx.fill();
 
@@ -3107,14 +3128,14 @@ export function drawBotAvatar(ctx, w, h, rawAvatar, anim, nowMs = performance.no
   ctx.strokeStyle = "rgba(255, 238, 242, 0.40)";
   ctx.lineWidth = 1.45;
   ctx.beginPath();
-  ctx.moveTo(-7.2 * mouthSc, lowerInnerY + lowerThick * 0.48 + lowLipOffset);
-  ctx.quadraticCurveTo(0, lowerInnerY + lowerThick * 0.64 + lowLipOffset, 7.2 * mouthSc, lowerInnerY + lowerThick * 0.48 + lowLipOffset);
+  ctx.moveTo(-halfW * 0.28, lowerInnerY + lowerThick * 0.34);
+  ctx.quadraticCurveTo(0, lowerInnerY + lowerThick * 0.61, halfW * 0.28, lowerInnerY + lowerThick * 0.34);
   ctx.stroke();
 
   for (const dir of [-1, 1]) {
     ctx.fillStyle = "rgba(68, 20, 32, 0.42)";
     ctx.beginPath();
-    ctx.arc(dir * (halfW + 0.35), cornerY, 1.45, 0, Math.PI * 2);
+    ctx.arc(dir * halfW, cornerY, 0.94 * m.headScale, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -3133,12 +3154,12 @@ export function drawBotAvatar(ctx, w, h, rawAvatar, anim, nowMs = performance.no
     }
   }
 
-  if (openH < 1.25) {
+  if (!openH) {
     ctx.strokeStyle = "rgba(68, 20, 32, 0.66)";
     ctx.lineWidth = 1.35;
     ctx.beginPath();
-    ctx.moveTo(-halfW + 1, cornerY);
-    ctx.quadraticCurveTo(0, my + 0.4, halfW - 1, cornerY);
+    ctx.moveTo(-halfW, cornerY);
+    innerArc(my, 1);
     ctx.stroke();
   }
 
@@ -3688,12 +3709,14 @@ export function drawBotAvatar(ctx, w, h, rawAvatar, anim, nowMs = performance.no
   // ==========================================================================
   if (avatar.headsetMic) {
     const earRightX = m.headW - 0.5 - yawX * 0.42;
+    const micX = 16 * m.headScale + 10 * mouthSc + yawX * 0.65;
+    const micY = 36 * m.headScale + chinDrop * 0.3;
     ctx.strokeStyle = "#1e293b";
     ctx.lineWidth = 2.2;
     ctx.lineCap = "round";
     ctx.beginPath();
     ctx.moveTo(earRightX + 2, -2);
-    ctx.quadraticCurveTo(earRightX - 2, 29 * m.headScale + chinDrop * 0.25, 22 * m.headScale + yawX * 0.5, 34 * m.headScale + chinDrop * 0.3);
+    ctx.quadraticCurveTo(earRightX - 2, 29 * m.headScale + chinDrop * 0.25, micX, micY);
     ctx.stroke();
 
     // Earpiece & glowing mic capsule
@@ -3702,8 +3725,6 @@ export function drawBotAvatar(ctx, w, h, rawAvatar, anim, nowMs = performance.no
     ctx.ellipse(earRightX + 2.5, -2, 4.2, 8.5, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    const micX = 21 * m.headScale + yawX * 0.5;
-    const micY = 34 * m.headScale + chinDrop * 0.3;
     ctx.fillStyle = "#1e293b";
     ctx.beginPath();
     ctx.ellipse(micX, micY, 4.2, 2.8, -0.15, 0, Math.PI * 2);

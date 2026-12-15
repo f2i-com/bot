@@ -20,7 +20,7 @@ export function measurements(a) {
     reach,
     root: armRoot,
     elbow: [shoulders + 0.16, armRoot - 1.28 * reach, 0.042],
-    wrist: [shoulders + (posed ? -0.36 : 0.2), armRoot - (posed ? 2.14 : 2.58) * reach, 0.17 + (posed ? 0.3 : 0)],
+    wrist: [shoulders + (posed ? -0.24 : 0.2), armRoot - (posed ? 2.36 : 2.58) * reach, 0.17 + (posed ? 0.3 : 0)],
   };
   return { shoulder, shoulders, length, hip, hips, leg, arm, chest: ribWidth(a), floor: hip - 3.58 * leg };
 }
@@ -489,9 +489,16 @@ export function drawBody(p, a, lowerBody = drawLowerBody) {
   for (const side of [-1, 1]) {
     // Each arm has a gentle elbow bend even in a neutral stance.
     p.markPart(side > 0 ? "leftArm" : "rightArm");
-    const { reach, posed, root: armRoot, elbow } = bounds.arm;
+    const { reach, root: armRoot, elbow } = bounds.arm;
     const wide = 0.235 * a.armThickness;
     const wrist = [side * bounds.arm.wrist[0], bounds.arm.wrist[1], bounds.arm.wrist[2]];
+    // Keep the forearm and cuff on the elbow-to-wrist axis. The old fixed
+    // cuff position added a second bend when the presenter raised a hand.
+    const forearm = (height, rx, rz, direction = 1) => {
+      const t = (height - elbow[1]) / (wrist[1] - elbow[1]);
+      return [height, rx, rz, elbow[2] + (wrist[2] - elbow[2]) * t,
+        direction * (elbow[0] + (Math.abs(wrist[0]) - elbow[0]) * t)];
+    };
     const arm = [
       // Y, width, depth, Z, X (relative to the shoulder)
       [y(slope - 0.08), 0.05, 0.08, -0.01, shoulders * 0.78],
@@ -502,8 +509,8 @@ export function drawBody(p, a, lowerBody = drawLowerBody) {
       [armRoot - 0.49 * reach, 0.97, 1.06, 0, shoulders + 0.064],
       [armRoot - 0.93 * reach, 0.79, 0.88, 0.011, shoulders + 0.13],
       [elbow[1], 0.67, 0.73, elbow[2], elbow[0]],
-      [armRoot - 1.57 * reach, 0.77, 0.79, 0.075, shoulders + (posed ? 0.07 : 0.19)],
-      [armRoot - 1.76 * reach, 0.75, 0.76, 0.14, shoulders + (posed ? -0.016 : 0.2)],
+      forearm(armRoot - 1.57 * reach, 0.77, 0.79),
+      forearm(armRoot - 1.76 * reach, 0.75, 0.76),
       [wrist[1], 0.435, 0.53, wrist[2], Math.abs(wrist[0])],
     ].map(([yy, rx, rz, z, x]) => [yy, wide * rx, wide * rz, z, x * side]);
     p.finish = 0;
@@ -532,7 +539,7 @@ export function drawBody(p, a, lowerBody = drawLowerBody) {
       p.finish = topFinish;
       const [yy, rx, rz, z, x] = sleeve.at(-1);
       const cuffHeight = longSleeve ? 0.13 : 0.048;
-      if (longSleeve) sleeve.splice(-1, 0, [yy + 0.18, rx * 1.29, rz * 1.28, z - 0.011, x]);
+      if (longSleeve) sleeve.splice(-1, 0, forearm(yy + 0.18, rx * 1.29, rz * 1.28, side));
       p.loft(sleeve, sleeveColor, { sides: 22 });
       if (!coatSleeves && style === "rugby_shirt") {
         const band = sleeve.slice(-2).map(([sy, sw, sd, sz, sx]) => [sy, sw + 0.006, sd + 0.006, sz, sx]);
@@ -549,11 +556,11 @@ export function drawBody(p, a, lowerBody = drawLowerBody) {
           p.tube(line,.013,accent,{sides:7});
         }
       }
-      const cuffTop = longSleeve ? 1.19 : 1.024;
-      const cuffEnd = longSleeve ? 1.05 : 1.009;
+      const cuffEnd = longSleeve ? 1.10 : 1.009;
       p.loft(
         [
-          [yy + cuffHeight, rx * cuffTop, rz * cuffTop, z, x],
+          longSleeve ? forearm(yy + cuffHeight, rx * 1.28, rz * 1.28, side)
+            : [yy + cuffHeight, rx * 1.024, rz * 1.024, z, x],
           [yy - 0.01, rx * cuffEnd, rz * cuffEnd, z, x],
         ],
         mixColor(sleeveColor, accent, 0.32),
@@ -589,7 +596,10 @@ export function drawBody(p, a, lowerBody = drawLowerBody) {
         [0.2, 0.08, 0.64],
         [0.34, 0.42, 0.43],
       ];
-      fabricPanel(p, at, bands, collarColor, 0.033);
+      // A jacket covers the outside trim. Keep the underlying shirt collar
+      // beneath the lapels so its contrast stitching cannot poke through.
+      fabricPanel(p, at, bands, collarColor, hasShell ? 0.018 : 0.033);
+      if (hasShell) continue;
       p.tube(
         bands.slice(1).map(([d, , u]) => at(d, u, 0.045)),
         0.009,

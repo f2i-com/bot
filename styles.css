@@ -696,16 +696,19 @@ button, select, input, textarea {
   left: 10px;
   right: 10px;
   bottom: 56px;
-  max-width: 40ch;
+  width: fit-content;
+  max-width: min(42ch, 100% - 20px);
   margin-inline: auto;
-  padding: 8px 11px;
+  padding: 8px 14px;
+  text-align: center;
+  text-wrap: balance;
   border-radius: 11px;
-  background: rgba(8, 12, 24, 0.82);
+  background: rgba(8, 12, 24, 0.89);
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
-  color: rgba(232, 238, 251, 0.62);
-  font-size: 12.6px;
-  line-height: 1.42;
+  color: #c3cbe0;
+  font-size: 14px;
+  line-height: 1.5;
   border: 1px solid var(--stage-line);
   pointer-events: none;
 }
@@ -1582,6 +1585,10 @@ button, select, input, textarea {
   font-size: 13px;
   line-height: 1.5;
   color: var(--ink-soft);
+}
+
+#voiceEngineNote {
+  margin-bottom: 16px;
 }
 
 .gap-top {
@@ -2708,6 +2715,7 @@ input[type="color"]::-moz-color-swatch {
   .hero-cta-row .btn.lg { padding: 11px 12px; font-size: 13.2px; }
   .hero-note { font-size: 11.8px; margin-top: 13px; }
   .hero-stage { height: clamp(272px, 70vw, 350px); }
+  .hero-caption-bubble { font-size: 13px; }
   .stage-nameplate { left: 13px; top: 14px; }
   .stage-nameplate span { font-size: 10px; }
   .hero-mode { top: 10px; right: 10px; }
@@ -2967,6 +2975,10 @@ input[type="color"]::-moz-color-swatch {
 }
 
 @media (max-width: 480px) {
+  .stage-nameplate { max-width: 32%; }
+  .stage-nameplate strong { font-size: clamp(17px, 5vw, 23px); }
+  .stage-nameplate .live-status-pill { font-size: 9px; padding: 4px 6px; margin-top: 2px; white-space: nowrap; }
+  #heroBotRole { display: none; }
   .generate-extra, .save-view-verb { display: none; }
   .turntable-toolbar .seg button { padding-inline: 6px; }
   .archetype-text span { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
@@ -2975,7 +2987,13 @@ input[type="color"]::-moz-color-swatch {
   #heroSpeakBtn .btn-label { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
   .persona-pill { min-height: 34px; }
 }
+@media (max-width: 760px) and (max-height: 680px) {
+  /* A docked stage and the bottom navigation would leave too little room to edit. */
+  .stage-column { position: relative; top: auto; }
+}
 @media (max-width: 400px) {
+  .hero-actions button { padding-inline: 5px; }
+  .hero-orbit-hint { font-size: 9px; right: 10px; }
   .field-row.three-col {
     grid-template-columns: 1fr;
   }

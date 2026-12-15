@@ -559,6 +559,44 @@ function bindTTS(w) {
       return n;
     }
 
+    /**
+     * Loads an optional client-CPU voice overlay binary (`Uint8Array` / `ArrayBuffer`):
+     * - `.ttsn` (`neural.ttsn`): both neural voices on CPU, optionally with the vocal SFX bank.
+     * - `tract.ttso` loads a shared spectral filter for both physical speech voices.
+     * - `.ttso` (`male.ttso` / `female.ttso`, ~185 KB): lightweight Bark spectral polish pass on top of DSP.
+     * Returns `"male"`, `"female"`, or `"any"`.
+     */
+    loadOverlay(bytes) {
+      const h = this.#checkHandle();
+      const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+      if (!arr.length) throw new Error("overlay bytes cannot be empty");
+      const ptr = w.tts_alloc(arr.length);
+      new Uint8Array(w.memory.buffer, ptr, arr.length).set(arr);
+      const res = w.tts_load_overlay(h, ptr, arr.length);
+      if (res < 0) throw new Error(readJsonText());
+      return res === 0 ? "male" : res === 1 ? "female" : "any";
+    }
+
+    /** Unloads any loaded voice overlay (`.ttsn` or `.ttso`), keeping the current tract settings. */
+    clearOverlay() {
+      const h = this.#checkHandle();
+      if (w.tts_clear_overlay(h) < 0) throw new Error(readJsonText());
+    }
+
+    /** Sets the `.ttso` overlay blend strength (`0..1`), or `null`/`undefined` for the model's default. */
+    setOverlayStrength(strength) {
+      const h = this.#checkHandle();
+      const v = strength === null || strength === undefined ? -1 : Number(strength);
+      if (!Number.isFinite(v)) throw new Error("overlay strength must be a finite number");
+      if (w.tts_set_overlay_strength(h, v) < 0) throw new Error(readJsonText());
+    }
+
+    /** True if a neural voice (`.ttsn`) or Bark polish (`.ttso`) overlay is currently loaded. */
+    hasOverlay() {
+      const h = this.#checkHandle();
+      return w.tts_has_overlay(h) !== 0;
+    }
+
     free() {
       if (this.#handle) {
         if (instRegistry) instRegistry.unregister(this);

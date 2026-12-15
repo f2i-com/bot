@@ -1,4 +1,6 @@
 import initTTS, { TTS, encodeWav } from "../vendor/tts/tts.js";
+import { TTS_WASM_URL, NEURAL_URL } from "./voice-assets.js";
+import { enableNeuralVoice, loadNeuralBytes } from "./voice-engine.js";
 import { LiveAvatar } from "./turntable/live-avatar.js";
 import {
   SKIN_TONES,
@@ -67,10 +69,12 @@ import {
   pageGuideExamples,
   triggerBrowserDownload,
   downloadRawWasmFile,
+  downloadNeuralFile,
   downloadEmbedRuntimeFile,
 } from "./embed-builder.js";
 
 const $ = (id) => document.getElementById(id);
+const AudioOutput = window.AudioContext || window.webkitAudioContext;
 
 // ============================================================================
 // Studio Slider & Palette Definitions
@@ -133,6 +137,9 @@ const VOICE_SLIDERS = [
   ["tractLengthCm", "Vocal tract length", 12.4, 21.0, 0.1, " cm"],
   ["speed", "Speaking rate", 0.60, 1.65, 0.01, "×"],
   ["expressiveness", "Inflection", 0, 2.2, 0.02, ""],
+  ["pauses", "Pause length", 0.3, 3, 0.05, "×"],
+  ["breaths", "Sentence breaths", 0, 1, 0.01, ""],
+  ["brightness", "Brightness", -12, 12, 0.5, " dB"],
   ["laughter", "Laughing while speaking", 0, 1, 0.01, ""],
   ["warmth", "Warmth", 0, 1, 0.01, ""],
   ["breathiness", "Breathiness", 0, 0.75, 0.01, ""],
@@ -143,6 +150,9 @@ const VOICE_SLIDERS = [
   ["room", "Room ambience", 0, 0.85, 0.01, ""],
   ["volume", "Volume", 0.2, 2.0, 0.02, ""],
 ];
+
+// Neural speech generates its own excitation and timbre. Whispers use the physical renderer.
+const CLASSIC_CONTROLS = new Set(["warmth", "breathiness", "crispness", "roughness", "creak", "chestResonance"]);
 
 const BODY_BUILDS = {
   balanced: {
@@ -218,6 +228,7 @@ const state = {
   aimlXml: STARTER_AIML_PACKS.concierge.xml,
   avatar: structuredClone(AVATAR_PRESETS[0].avatar),
   voiceBaseId: AVATAR_PRESETS[0].voicePreset || "",
+  voiceEngine: "neural",
   persona: normalizePersona(AVATAR_PRESETS[0].persona), // how replies are worded and delivered; null for none
   showSculptHandles: true,
   activeSculptId: "",
@@ -277,6 +288,7 @@ let studioAiml = new AIMLEngine();
 const studioAnim = createAnimState();
 let studioTurntable = null;
 let turntableVisible = false;
+let turntableNeedsPaint = false;
 const studioPointer = { nx: 0, ny: 0, active: false };
 const studioAudio = { ctx: null, src: null, speech: null, startAt: 0, playing: false, cueTimeline: null, silentCueStartMs: 0, anim: studioAnim };
 let previewWidgetHandle = null;
@@ -446,6 +458,7 @@ function snapshotStudio() {
     aimlXml: state.aimlXml,
     avatar: state.avatar,
     voiceBaseId: state.voiceBaseId,
+    voiceEngine: state.voiceEngine,
     voice: studioVoice ? studioVoice.settings : savedVoiceSettings,
     persona: state.persona,
     embedOpts: state.embedOpts,
@@ -507,6 +520,7 @@ function applyConfigObject(cfg) {
   state.aimlPackId = typeof cfg.aimlPackId === "string" ? cfg.aimlPackId : "";
   state.activePresetId = typeof cfg.activePresetId === "string" ? cfg.activePresetId : "custom";
   state.voiceBaseId = typeof cfg.voiceBaseId === "string" ? cfg.voiceBaseId : "";
+  state.voiceEngine = cfg.voiceEngine === "classic" ? "classic" : "neural";
   state.persona = normalizePersona(cfg.persona); // a bot saved before personalities has none
 
   // Embed options are stored nested by autosave and flat by "Save config" / exported bots.
@@ -677,6 +691,7 @@ let studioScope = null;
 // ============================================================================
 
 function stopChannel(chan, onStopUi) {
+  chan.pending = null;
   if (chan.src) {
     chan.src.onended = null;
     try {
@@ -721,8 +736,7 @@ async function playOnChannel(chan, voiceInst, rawText, { cues = null, cueWords =
     return null;
   }
 
-  const Ctx = window.AudioContext || window.webkitAudioContext;
-  chan.ctx ??= new Ctx();
+  chan.ctx ??= new AudioOutput();
   if (chan.ctx.state === "suspended") {
     await chan.ctx.resume();
   }
@@ -791,12 +805,16 @@ async function applyPresetVoiceToInstance(voiceInst, presetObj, current) {
     }
   }
   if (!current()) return false;
+  // ARCTIC profiles are partial settings. Start clean so a previous speaker's
+  // whisper, vowels or formants cannot bleed into the next character.
+  if (typeof profile === "object" && profile) voiceInst.configure(profile.gender);
   if (profile) voiceInst.configure(profile);
   if (presetObj.voiceOverrides) voiceInst.configure(presetObj.voiceOverrides);
   return true;
 }
 
 function voiceUnavailableMessage() {
+  if (ttsReady && !AudioOutput) return "This browser can't play speech. You can still download a WAV in the studio.";
   return ttsFailed
     ? "The voice engine could not load, so speech is unavailable. Reload the page to try again."
     : "The voice is still loading. Try again in a moment.";
@@ -807,13 +825,17 @@ function voiceUnavailableMessage() {
 // ============================================================================
 
 function resetHeroSpeakUi() {
-  setBtn($("heroSpeakBtn"), { icon: "play", label: "Hear greeting" });
+  const audible = AudioOutput && !ttsFailed;
+  const label = audible ? "Hear greeting" : "Show greeting";
+  setBtn($("heroSpeakBtn"), { icon: audible ? "play" : "chat", label });
+  $("heroSpeakBtn").title = audible ? "Play or stop the greeting" : label;
   $("heroCaptionBubble").hidden = true;
   heroCaption.chunkIdx = -1;
   heroCaption.key = "";
 }
 
 async function selectHeroPersona(idx, speakGreeting = false) {
+  if (speakGreeting) unlockChannelAudio(heroAudio);
   heroPersonaIdx = idx;
   const preset = AVATAR_PRESETS[idx] || AVATAR_PRESETS[0];
 
@@ -848,12 +870,8 @@ async function selectHeroPersona(idx, speakGreeting = false) {
   addChatBubble($("heroChatLog"), "bot", stripSpeechTags(preset.greeting));
   renderQuickChipBar($("heroQuickChips"), heroAiml.quickChips, (q) => askHeroBot(q));
 
-  if (heroVoice) {
-    const applied = await applyPresetVoiceToInstance(heroVoice, preset, () => heroAiml === warming);
-    if (speakGreeting && applied && heroAiml === warming) {
-      speakHeroLine(preset.greeting, "wave");
-    }
-  }
+  if (heroVoice) await applyPresetVoiceToInstance(heroVoice, preset, () => heroAiml === warming);
+  if (speakGreeting && heroAiml === warming) speakHeroLine(preset.greeting, "wave");
 }
 
 /** Splits a spoken line into short caption lines and maps tts.wasm word timings onto the display words. */
@@ -919,11 +937,19 @@ function updateHeroCaption(tSec) {
 }
 
 function speakHeroLine(text, emote = "", cueOpts = {}) {
+  if (!ttsReady && !ttsFailed) {
+    unlockChannelAudio(heroAudio);
+    heroAudio.pending = () => speakHeroLine(text, emote, cueOpts);
+    setBtn($("heroSpeakBtn"), { icon: "stop", label: "Cancel" });
+    return;
+  }
   if (emote) triggerAvatarEmote(heroAnim, emote);
-  if (!heroVoice) {
-    toast(voiceUnavailableMessage(), { error: ttsFailed });
-    stopChannel(heroAudio);
+  if (!heroVoice || !AudioOutput) {
+    stopChannel(heroAudio, resetHeroSpeakUi);
     playCuesSilently(heroAudio, cueOpts.cues || parseSpeechCues(text).cues);
+    // The chat already contains the greeting and every reply.
+    $("heroChatPanel").hidden = false;
+    $("heroChatToggle").setAttribute("aria-expanded", "true");
     return;
   }
   playOnChannel(heroAudio, heroVoice, text, {
@@ -953,9 +979,8 @@ function afterPaint(fn) {
 
 /** Wakes a channel's audio output; called inside the click or key press that asked for sound. */
 function unlockChannelAudio(chan) {
-  const Ctx = window.AudioContext || window.webkitAudioContext;
-  if (!Ctx) return;
-  chan.ctx ??= new Ctx();
+  if (!AudioOutput) return;
+  chan.ctx ??= new AudioOutput();
   if (chan.ctx.state === "suspended") chan.ctx.resume().catch(() => {});
 }
 
@@ -978,7 +1003,7 @@ function askHeroBot(question) {
 }
 
 function toggleHeroGreeting() {
-  if (heroAudio.playing) {
+  if (heroAudio.playing || heroAudio.pending) {
     stopChannel(heroAudio, resetHeroSpeakUi);
   } else {
     const p = AVATAR_PRESETS[heroPersonaIdx] || AVATAR_PRESETS[0];
@@ -1028,7 +1053,8 @@ function initHeroSection() {
     thumb.alt = "";
     thumb.width = thumb.height = 36;
     const name = document.createElement("span");
-    name.textContent = p.name;
+    name.textContent = p.name.replace(/^Prof\. /, "");
+    btn.setAttribute("aria-label", p.name);
     btn.append(thumb, name);
     btn.onclick = () => selectHeroPersona(presetIdx, true);
     pillsHost.appendChild(btn);
@@ -1371,14 +1397,24 @@ function syncEmbedControls() {
 }
 
 function syncVoiceControls() {
+  setSegActive($("voiceEngineSeg"), b => b.dataset.engine === state.voiceEngine);
   if (!studioVoice) return;
   const s = studioVoice.settings;
+  const neural = studioVoice.hasOverlay();
+  const physical = !neural || s.whisper;
+  $("glottalSourceSeg").hidden = !physical;
+  $("voiceEngineNote").textContent = neural
+    ? "Neural speech and vocal sounds run locally with a 4.74 MiB model. Whispers and singing use Classic."
+    : state.voiceEngine === "classic"
+      ? "Classic uses a simulated vocal tract. Choose it for a smaller download or to adjust the vocal folds."
+      : "The neural model couldn't load. Using Classic for now. Select Neural to retry.";
   setSegActive($("voiceGenderSeg"), (b) => b.dataset.vgender === s.gender);
   setSegActive($("glottalSourceSeg"), (b) => (b.dataset.folds === "true") === Boolean(s.folds));
   $("voiceWhisperCheck").checked = Boolean(s.whisper);
 
   for (const input of document.querySelectorAll("input[data-vc-key]")) {
     const key = input.dataset.vcKey;
+    input.closest(".slider-item").hidden = !physical && CLASSIC_CONTROLS.has(key);
     input.disabled = false;
     if (s[key] !== undefined) {
       input.value = s[key];
@@ -1393,6 +1429,26 @@ function syncVoiceControls() {
     btn.classList.toggle("active", on);
     btn.setAttribute("aria-pressed", String(on));
   }
+}
+
+async function switchStudioEngine(engine) {
+  stopChannel(studioAudio, resetStudioSpeakUi);
+  state.voiceEngine = engine;
+  setSegActive($("voiceEngineSeg"), b => b.dataset.engine === engine);
+  if (!studioVoice) return;
+  if (engine === "neural") {
+    $("voiceEngineNote").textContent = "Loading neural voice…";
+    await enableNeuralVoice(studioVoice, () => loadNeuralBytes(NEURAL_URL));
+    // A retry in the editor can also restore the gallery after an interrupted download.
+    if (studioVoice.hasOverlay() && heroVoice && !heroVoice.hasOverlay()) {
+      const ready = await enableNeuralVoice(heroVoice, () => loadNeuralBytes(NEURAL_URL));
+      if (ready && AudioOutput) $("heroEngineBadge").textContent = "Neural voice";
+    }
+  }
+  if (state.voiceEngine === "classic") studioVoice.clearOverlay();
+  syncVoiceControls();
+  reportStudioVoice();
+  schedulePreviewSync();
 }
 
 function markCustomArchetype() {
@@ -1413,6 +1469,7 @@ function commitAvatarChange() {
 
 async function applyStudioPreset(preset, speakAfter = false) {
   const revision = ++studioVoiceRevision;
+  savedVoiceSettings = null;
   state.activePresetId = preset.id;
   state.name = preset.name;
   state.role = preset.role;
@@ -1539,7 +1596,9 @@ function setupStudioTurntable() {
     canvas.hidden = !visible;
     $("designerCanvas").style.pointerEvents = visible ? "none" : "";
     $("designerCanvas").setAttribute("aria-hidden", String(visible));
-    if (visible) drawStudioTurntable(performance.now(), true);
+    // Paint after the render loop has measured the visible stage. Drawing at
+    // the placeholder size before a resize can leave WebKit's GL layer blank.
+    turntableNeedsPaint = visible;
     flat.classList.toggle("active", !visible);
     flat.setAttribute("aria-pressed", String(!visible));
     orbit.classList.toggle("active", visible);
@@ -1613,6 +1672,12 @@ function setStudioStatus(text) {
   $("studioStatusLine").textContent = text;
 }
 
+function reportStudioVoice() {
+  if (!AudioOutput) return setStudioStatus(voiceUnavailableMessage());
+  if (studioVoice.hasOverlay()) setStudioStatus("Neural voice ready. 24 kHz speech runs in your browser.");
+  else setStudioStatus(state.voiceEngine === "classic" ? "Classic voice ready." : "Neural voice unavailable. Using Classic.");
+}
+
 function resetStudioSpeakUi() {
   setBtn($("studioSpeakBtn"), { label: "Speak" });
   $("studioStopBtn").disabled = true;
@@ -1620,7 +1685,6 @@ function resetStudioSpeakUi() {
 }
 
 function speakStudioLine(text, emote = "", cueOpts = {}) {
-  if (emote) triggerAvatarEmote(studioAnim, emote);
   const raw = String(text || "");
   const parsed = cueOpts.cues
     ? { speechText: raw, cues: cueOpts.cues, wordCount: cueOpts.cueWords || 0 }
@@ -1633,7 +1697,16 @@ function speakStudioLine(text, emote = "", cueOpts = {}) {
     setStudioStatus("Type a line for the bot to say first.");
     return;
   }
-  if (!studioVoice || !hasWords) {
+  if (hasWords && !ttsReady && !ttsFailed) {
+    unlockChannelAudio(studioAudio);
+    studioAudio.pending = () => speakStudioLine(text, emote, cueOpts);
+    $("studioStopBtn").disabled = false;
+    setBtn($("mobileQuickSpeakBtn"), { icon: "stop", label: "Cancel" });
+    setStudioStatus("Loading the voice. Your line will play when it’s ready.");
+    return;
+  }
+  if (emote) triggerAvatarEmote(studioAnim, emote);
+  if (!studioVoice || !AudioOutput || !hasWords) {
     // No voice yet, or a line made only of actions: play the gestures on their own.
     stopChannel(studioAudio, resetStudioSpeakUi);
     playCuesSilently(studioAudio, parsed.cues);
@@ -2319,7 +2392,8 @@ function getFullBotExportConfig() {
     showCaptions: state.embedOpts.showCaptions,
     autoGreet: state.embedOpts.autoGreet,
     chatStartOpen: state.embedOpts.chatStartOpen,
-    voice: studioVoice ? studioVoice.settings : savedVoiceSettings || { gender: "female", pitchHz: 192, speed: 1.05 },
+    voiceEngine: state.voiceEngine,
+    voice: studioVoice ? studioVoice.settings : savedVoiceSettings || AVATAR_PRESETS.find(p => p.id === state.activePresetId)?.voiceOverrides || AVATAR_PRESETS[0].voiceOverrides,
     persona: state.persona ? structuredClone(state.persona) : null,
     avatar: structuredClone(state.avatar),
     aimlXml: state.aimlXml,
@@ -2360,8 +2434,9 @@ function updateEmbedSnippetsUI() {
   $("embedBaseBrain").disabled = !cfg.chatEnabled;
   $("embedStartOpenCheck").disabled = !cfg.chatEnabled;
   const size = embedSizes[embedRuntimeName(cfg)];
+  const voiceFiles = cfg.voiceEngine === "classic" ? "Classic voice" : "Neural voice with a 4.74 MiB model";
   const voiceHint = cfg.speechEnabled === false ? "Speech engine omitted."
-    : state.snippetMode === "self" ? "Includes the voice in the downloaded file." : "Voice downloads on first use.";
+    : voiceFiles + (state.snippetMode === "self" ? " included in the file." : " downloads on first use.");
   $("embedSizeHint").textContent = (size ? `Runtime ${Math.ceil(size.bytes / 1024)} KiB (${Math.ceil(size.gzip / 1024)} KiB gzipped). ` : "") + voiceHint;
   const studioBase = new URL("../", import.meta.url);
   const { slug, selfContainedHtml, hostedHtml, multiFileHtml, sdkJs } = generateEmbedSnippets(cfg, studioBase);
@@ -2386,6 +2461,7 @@ function updateEmbedSnippetsUI() {
   $("singleFileDownloads").hidden = state.snippetMode !== "self";
   $("multiFileDownloads").hidden = state.snippetMode !== "multi";
   $("dlRawWasmBtn").hidden = !cfg.speechEnabled;
+  $("dlNeuralBtn").hidden = !cfg.speechEnabled || cfg.voiceEngine === "classic";
   $("dlAimlOnlyBtn").hidden = !cfg.chatEnabled;
   currentSnippetCode = code;
   $("embedCodeOutput").innerHTML = highlightSnippet(currentSnippetCode);
@@ -2411,7 +2487,8 @@ async function mountOrRefreshPreviewWidget(forceRemount = false) {
     position: "contained",
     align: state.embedOpts.position === "bottom-left" ? "left" : "right",
     container: $("mockWebpage"),
-    wasmUrl: "./vendor/tts/tts.wasm",
+    wasmUrl: TTS_WASM_URL,
+    neuralUrl: NEURAL_URL,
     autoGreet: false, // don't speak over the studio on page load
   }, { preview: true });
   if (seq !== previewMountSeq) {
@@ -2542,9 +2619,10 @@ function startRenderLoop() {
       const desRect = desCanvas.getBoundingClientRect();
       const stageOnScreen = desRect.bottom > -50 && desRect.top < window.innerHeight + 50;
       if (desRect.width > 0 && desRect.height > 0 && (stageOnScreen || studioAudio.playing || studioAudio.silentCueStartMs)) {
-        const minSize = turntableVisible ? 1 : 220;
-        const dw = Math.max(minSize, Math.floor(desRect.width * ratio));
-        const dh = Math.max(minSize, Math.floor(desRect.height * ratio));
+        // Scale both axes equally so the compact 2D stage doesn't squash the face.
+        const scale = turntableVisible ? ratio : Math.max(ratio, 220 / desRect.height);
+        const dw = Math.max(1, Math.round(desRect.width * scale));
+        const dh = Math.max(1, Math.round(desRect.height * scale));
         if (desCanvas.width !== dw || desCanvas.height !== dh) {
           desCanvas.width = dw;
           desCanvas.height = dh;
@@ -2561,7 +2639,8 @@ function startRenderLoop() {
         studioAnim.idleLife = !(state.activeSculptId || state.hoverSculptId);
         stepAvatarPhysics(studioAnim, nowMs, sampledStudio, studioPointer, studioVoice?.settings.pitchHz || 160);
         if (turntableVisible) {
-          drawStudioTurntable(nowMs);
+          drawStudioTurntable(nowMs, turntableNeedsPaint);
+          turntableNeedsPaint = false;
         } else {
           drawBotAvatar(desCtx, dw, dh, state.avatar, studioAnim, nowMs, {
             showVoiceWaves: true,
@@ -2820,6 +2899,7 @@ function populateStaticChoices() {
         try {
           const prof = await loadArcticProfile(id);
           if (revision !== studioVoiceRevision) return;
+          studioVoice.configure(prof.gender);
           studioVoice.configure(prof);
         } catch (err) {
           if (revision !== studioVoiceRevision) return;
@@ -3023,7 +3103,7 @@ function bindStudioEvents() {
   };
 
   $("mobileQuickSpeakBtn").onclick = () => {
-    if (studioAudio.playing) stopChannel(studioAudio, resetStudioSpeakUi);
+    if (studioAudio.playing || studioAudio.pending) stopChannel(studioAudio, resetStudioSpeakUi);
     else speakStudioLine($("auditionText").value);
   };
 
@@ -3126,6 +3206,14 @@ function bindStudioEvents() {
   $("randomizeStyleBtn").onclick = randomizeStyle;
 
   // Voice tab
+  for (const btn of $("voiceEngineSeg").querySelectorAll("button")) {
+    btn.onclick = async () => {
+      const engine = btn.dataset.engine;
+      if ($("autoAuditionVoiceCheck").checked) unlockChannelAudio(studioAudio);
+      await switchStudioEngine(engine);
+      if (engine === state.voiceEngine && $("autoAuditionVoiceCheck").checked) speakStudioLine(`Hi, I'm ${state.name}!`);
+    };
+  }
   for (const btn of $("voiceGenderSeg").querySelectorAll("button")) {
     btn.onclick = () => {
       if (!studioVoice) return setStudioStatus(voiceUnavailableMessage());
@@ -3188,8 +3276,8 @@ function bindStudioEvents() {
   $("studioSpeakBtn").onclick = () => speakStudioLine($("auditionText").value);
   $("studioStopBtn").onclick = () => stopChannel(studioAudio, resetStudioSpeakUi);
   $("downloadWavBtn").onclick = () => {
-    if (!studioVoice) return setStudioStatus(voiceUnavailableMessage());
-    const txt = $("auditionText").value.trim() || state.greeting;
+    if (!ttsReady) return setStudioStatus(voiceUnavailableMessage());
+    const txt = parseSpeechCues($("auditionText").value.trim() || state.greeting).speechText;
     try {
       const speech = /\[[a-zA-Z_/]/.test(txt) ? studioVoice.speakScript(txt) : studioVoice.speak(txt);
       if (!speech.samples.length) return setStudioStatus("That line produced no audio to save.");
@@ -3219,7 +3307,7 @@ function bindStudioEvents() {
     if (event.target.closest("button")) $("studioFileMenu").open = false;
   });
   $("savePresetJsonBtn").onclick = () => {
-    const json = JSON.stringify({ ...getFullBotExportConfig(), voiceTuning: VOICE_TUNING }, null, 2);
+    const json = JSON.stringify({ ...getFullBotExportConfig(), voiceBaseId: state.voiceBaseId, voiceTuning: VOICE_TUNING }, null, 2);
     const fname = `${slugifyBotName(state.name)}-config.json`;
     triggerBrowserDownload(fname, json, "application/json");
     toast(`Downloaded ${fname}`);
@@ -3238,7 +3326,7 @@ function bindStudioEvents() {
         if (studioVoice) studioVoice.configure(voice);
         else savedVoiceSettings = voice;
       }
-      syncVoiceControls();
+      await switchStudioEngine(state.voiceEngine);
       syncAllAvatarControls();
       syncIdentityControls();
       syncEmbedControls();
@@ -3274,6 +3362,7 @@ function bindStudioEvents() {
       chatStartOpen: false,
     });
     syncEmbedControls();
+    await switchStudioEngine("neural");
     await applyStudioPreset(AVATAR_PRESETS[0], false);
     resetStudioChat();
     schedulePreviewSync(true);
@@ -3557,7 +3646,7 @@ function bindStudioEvents() {
   const runExport = async (kind) => {
     if (exportBusy) return;
     exportBusy = true;
-    setExportStatus(kind === "js" ? "Packing the avatar, AIML brain and compressed tts.wasm into one file…" : "Building the standalone demo page…");
+    setExportStatus(kind === "js" ? "Packing your bot and selected features into one file…" : "Building the standalone demo page…");
     try {
       const cfg = getFullBotExportConfig();
       const slug = slugifyBotName(cfg.name);
@@ -3596,6 +3685,7 @@ function bindStudioEvents() {
   };
   $("dlEmbedRuntimeBtn").onclick = guardedDownload(() => downloadEmbedRuntimeFile("./embed/" + embedRuntimeName(getFullBotExportConfig())), "bot-embed.js");
   $("dlRawWasmBtn").onclick = guardedDownload(downloadRawWasmFile, "tts.wasm");
+  $("dlNeuralBtn").onclick = guardedDownload(downloadNeuralFile, "neural.ttsn");
 }
 
 // ============================================================================
@@ -3603,6 +3693,15 @@ function bindStudioEvents() {
 // ============================================================================
 
 async function boot() {
+  // Start both transfers before building the controls. Some browsers fetch
+  // these files a second time when the initial request is a preload link.
+  const voiceAssets = Promise.all([
+    initTTS(TTS_WASM_URL),
+    loadNeuralBytes(NEURAL_URL).catch(error => {
+      console.warn("[bot.computer] Using Classic because the neural model could not load.", error);
+      return null;
+    }),
+  ]);
   fetch(new URL("../embed/sizes.json", import.meta.url)).then(response => response.ok ? response.json() : {}).then(sizes => {
     embedSizes = sizes;
     updateEmbedSnippetsUI();
@@ -3619,6 +3718,7 @@ async function boot() {
   setupTabsAndNav();
   bindStudioEvents();
 
+  syncVoiceControls();
   syncAllAvatarControls();
   syncIdentityControls();
   syncEmbedControls();
@@ -3629,12 +3729,18 @@ async function boot() {
   commitHistory();
   startRenderLoop();
 
-  // Load tts.wasm
+  // The gallery and studio use different settings, but share one model download.
   const badge = $("heroEngineBadge");
   try {
-    await initTTS();
-    heroVoice = new TTS("female");
-    studioVoice = new TTS("female");
+    const [, model] = await voiceAssets;
+    const gallery = new TTS("female");
+    const editor = new TTS("female");
+    const neural = model && await enableNeuralVoice(gallery, () => model);
+    if (neural && state.voiceEngine === "neural") {
+      await enableNeuralVoice(editor, () => model);
+    }
+    heroVoice = gallery;
+    studioVoice = editor;
     const initialBrain = heroAiml;
     const revision = studioVoiceRevision;
     const heroReady = applyPresetVoiceToInstance(heroVoice, AVATAR_PRESETS[heroPersonaIdx] || AVATAR_PRESETS[0], () => heroAiml === initialBrain);
@@ -3657,18 +3763,30 @@ async function boot() {
     savedVoiceSettings = null;
 
     ttsReady = true;
+    for (const button of $("voiceEngineSeg").querySelectorAll("button")) button.disabled = false;
     syncVoiceControls();
     fillSoundBars();
-    badge.textContent = "Voice ready";
+    badge.textContent = !AudioOutput ? "Text only" : neural ? "Neural voice" : "Classic voice";
     badge.classList.remove("is-loading");
-    setStudioStatus("Voice ready. 24 kHz speech, synthesized in your browser.");
+    reportStudioVoice();
   } catch (err) {
     console.error("Failed to initialize tts.wasm:", err);
     ttsFailed = true;
     badge.textContent = "Voice unavailable";
     badge.classList.remove("is-loading");
     badge.classList.add("is-error");
+    $("voiceEngineNote").textContent = voiceUnavailableMessage();
     setStudioStatus(`The voice engine could not load (${err.message}). Everything else still works.`);
+  }
+
+  // Honour the latest play request made while loading, unless Stop cancelled it.
+  for (const channel of [heroAudio, studioAudio]) {
+    const play = channel.pending;
+    channel.pending = null;
+    if (ttsFailed) {
+      if (channel === heroAudio) resetHeroSpeakUi();
+      else resetStudioSpeakUi();
+    } else play?.();
   }
 
   // Mount the real Shadow DOM widget inside the sample page

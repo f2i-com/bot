@@ -25,15 +25,15 @@ function wave(seconds) {
   const t = phase(seconds, durations.wave);
   // The arm settles briefly between greetings. The external shoulder rotation
   // brings a flexed forearm upright so the hand can pass either side of it.
-  const raised = 1 - 0.57 * beat(t, 0.79, 5);
+  const raised = 1 - 0.19 * beat(t, 0.79, 5);
   const sweep = raised * Math.sin(TAU * 3 * t);
   const returnSweep = raised * Math.cos(TAU * 3 * t);
   return {
-    rightArmLift: 22 + 60 * raised + 8 * sweep,
-    rightShoulder: 5 + 8 * raised + 4 * returnSweep,
-    rightArmRoll: 26 + 57 * raised - 11 * sweep,
-    rightElbow: 31 + 53 * raised + 14 * sweep,
-    rightWristBend: 13 * returnSweep,
+    rightArmLift: 10 + 64 * raised + 4 * sweep,
+    rightShoulder: 26 + 6 * returnSweep,
+    rightArmRoll: 28 + 35 * raised - 7 * sweep,
+    rightElbow: 114 + 10 * sweep,
+    rightWristBend: 21 * returnSweep,
     rightWristTurn: 35 * raised + 9 * sweep,
     leftArmLift: 5 + 3 * raised,
     leftShoulder: -4 + 2 * Math.cos(TAU * t),

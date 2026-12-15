@@ -215,7 +215,7 @@
       <h2 id="pricing-title">Hosting &amp; pricing</h2>
       <div>
         <div class="price"><strong>$0</strong><span>per minute of speech</span></div>
-        <p>The companion synthesizes speech on the visitor’s device. You host the files on your own site and cover your usual web hosting costs.</p>
+        <p>Aria’s neural voice runs on the visitor’s device. You host the files on your own site and cover your usual web hosting costs.</p>
       </div>
     </section>
 
@@ -230,6 +230,7 @@
     <section class="guide-section" data-bot-showcase="abilities" aria-labelledby="abilities-title">
       <h2 id="abilities-title">Voice &amp; movement</h2>
       <div class="demo-triggers">
+        <button type="button" class="demo-btn" id="trigLaugh">Hear Aria laugh</button>
         <button type="button" class="demo-btn" id="trigMotion">What moves can you do?</button>
         <button type="button" class="demo-btn" id="trigSing">Make her sing</button>
         <button type="button" class="demo-btn" id="trigPersona">Change her personality</button>
@@ -304,7 +305,6 @@
         company: "AcmeCloud",
         greeting: "[wave] Hi, I'm Aria! Ask me where to find pricing or how to change my look.",
         aimlXml: document.getElementById("guideRules").textContent,
-        wasmUrl: "./vendor/tts/tts.wasm",
         position: "bottom-right",
         size: "standard",
         chatEnabled: true,
@@ -320,6 +320,7 @@
 
       if (location.hash === "#customize") bot.openCustomizer();
       document.getElementById("customizeAria").onclick = () => bot.openCustomizer();
+      document.getElementById("trigLaugh").onclick = () => bot.say("[smile] I tried to tell my computer a joke. [chuckle] It took a byte out of the punchline!");
       document.getElementById("trigMotion").onclick = () => bot.ask("What moves can you do?");
       document.getElementById("trigAskTour").onclick = () => bot.ask("Take me on a tour");
       document.getElementById("trigAskPrice").onclick = () => bot.ask("Show me pricing");

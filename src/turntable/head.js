@@ -15,14 +15,16 @@ function smooth(lo, hi, value) {
 // Horizontal sections describe the cranium, cheekbones and tapered chin in head units.
 function faceSurface(a) {
   const angular = a.genderStyle === "masculine" ? 1 : a.genderStyle === "neutral" ? 0.45 : 0;
-  const cheek = a.cheekboneWidth ?? 1,
-    jaw = (a.jawWidth ?? 0.9) * (1 + 0.105 * angular);
+  const cheek = a.cheekboneWidth ?? 1, jaw = a.jawWidth ?? 0.9;
   const chinY = -0.695 - 0.15 * (a.chinLength ?? 0) - 0.022 * angular;
   const round = a.chinRoundness ?? 0.65;
   const rows = [
     [chinY, 0.012, 0.018, 0.14],
-    [chinY + 0.044, 0.13 + 0.045 * round + 0.039 * angular, 0.135, 0.125],
-    [-0.54, 0.288 * jaw, 0.298, 0.075],
+    // Ease into the jaw from a rounded chin. Keep the widest point on the
+    // cheeks for the stock broad-jawed characters, even with a longer chin.
+    [chinY + 0.012, 0.066 + 0.018 * round + 0.014 * angular, 0.077, 0.133],
+    [chinY + 0.044, 0.122 + 0.045 * round + 0.026 * angular, 0.15, 0.125],
+    [lerp(chinY, -0.39, 0.52), 0.298 * jaw + 0.024 * angular, 0.298, 0.075],
     [-0.39, 0.424 * jaw, 0.414, 0.02],
     [-0.2, 0.49 * cheek, 0.479, 0.003],
     [0.02, 0.525 * cheek, 0.5, -0.024],
@@ -251,7 +253,7 @@ function drawSkinDetails(p, a, f, skin) {
           let top = -0.47 + 0.4 * edge ** 1.55 + 0.039 * bell(edge / 0.12) - 0.045 * bell((edge - 0.19) / 0.13);
           if (goatee) top = -0.465 - 0.12 * edge;
           if (boxed) top = -0.44 + 0.32 * edge ** 1.15 + 0.035 * Math.sin(PI * edge);
-          const floor = f.chinY + 0.004 + 0.012 * edge;
+          const floor = f.chinY + 0.003 * edge;
           const y = lerp(floor, top, v),
             [rx, rz, cz] = f.section(y);
           const lift = 0.005 + (boxed ? 0.025 : 0.022) * Math.sin(PI * v);
@@ -261,31 +263,6 @@ function drawSkinDetails(p, a, f, skin) {
         },
         (u, v) => blendRgb(root, tips, 0.78 * smooth(0.74, 1, v) + 0.07 * (1 + Math.cos(37 * u + 2 * v))),
       );
-    }
-    if (a.facialHair !== "stubble") {
-      for (const s of [-1, 1]) {
-        patch(
-          p,
-          15,
-          3,
-          (u, v) => {
-            if (boxed || a.facialHair === "chevron") {
-              const x = s * (0.001 + 0.171 * u);
-              const arch = -0.326 - 0.047 * u + 0.032 * Math.sin(PI * u);
-              const width = (0.024 + 0.031 * Math.sin(PI * u)) * (1 - u ** 5);
-              return f.at(x, arch + width * (v - 0.2), 0.013);
-            }
-            const taper = (0.42 + 0.58 * Math.sin(PI * u) ** 0.6) * (1 - u ** 3);
-            return f.at(
-              s * (0.004 + 0.155 * u),
-              -0.342 - 0.03 * u + 0.018 * Math.sin(PI * u) + 0.036 * taper * v,
-              0.009 + 0.007 * taper * Math.sin(PI * v),
-            );
-          },
-          beard,
-          s < 0,
-        );
-      }
     }
   }
 }
@@ -444,7 +421,7 @@ export function drawHead(primitives, a) {
   drawGlasses(p, a, f);
   drawHeadwear(p, a);
   if (a.headsetMic) {
-    const tip = f.at(0.222, -0.392, 0.035);
+    const tip = f.at(0.25 + 0.11 * ((a.mouthWidth ?? 1) - 1), -0.408, 0.052);
     p.tube(
       [
         [0.548, -0.066, 0.015],
@@ -707,19 +684,22 @@ function drawMouth(p, a, f, jaw, viseme) {
   const bow = (u) => Math.sin(PI * u) ** (0.75 - 0.22 * round);
   const projection = (u) => bow(u) * (0.045 * round + 0.003 * close);
   // Keep the animated surface above the beard and stubble as the jaw opens.
-  const plane = a.facialHair && a.facialHair !== "none" && a.facialHair !== "stubble" ? 0.029 : 0.007;
-  const cavityTop = (u) => center(u) + opened * 0.060 * bow(u);
-  const cavityBottom = (u) => center(u) - (0.005 * (1 - close) + 0.097 * opened) * bow(u);
+  const mustache = a.facialHair && a.facialHair !== "none" && a.facialHair !== "stubble";
+  const plane = mustache ? 0.029 : 0.007;
+  const cavityTop = (u) => center(u) + opened * 0.035 * bow(u);
+  const cavityBottom = (u) => center(u) - (0.005 * (1 - close) + 0.122 * opened) * bow(u);
   const lipTop = (u) =>
     cavityTop(u) + fullness * (0.032 + 0.012 * round - 0.003 * spread - 0.005 * Math.cos((u - 0.5) * PI * 7)) * bow(u);
   const lipBottom = (u) => cavityBottom(u) - (labiodental ? 0.029 : 0.044 + 0.012 * round) * fullness * bow(u);
-  const surface = (u, v, lo, hi, depth) => {
+  const surface = (u, v, lo, hi, depth, edge = 0) => {
     const x = (2 * u - 1) * w,
       y = lerp(lo(u), hi(u), v);
-    return f.at(x, y, plane + projection(u) + bow(u) * depth * Math.sin(PI * v) ** 0.75);
+    // Roll the outside of each lip back down to skin level in profile.
+    const lift = lerp(plane + projection(u), 0.002, edge ** 3);
+    return f.at(x, y, lift + bow(u) * depth * Math.sin(PI * v) ** 0.75);
   };
-  const upper = (u, v, depth) => surface(u, v, cavityTop, lipTop, depth);
-  const lower = (u, v, depth) => surface(u, v, lipBottom, cavityBottom, depth);
+  const upper = (u, v, depth) => surface(u, v, cavityTop, lipTop, depth, v);
+  const lower = (u, v, depth) => surface(u, v, lipBottom, cavityBottom, depth, 1 - v);
   // Each lip rolls out from the seam. Soften its painted normals independently
   // so the edge retains its profile while the front reads as a fine ink line.
   const upperDepth = 0.016 * fullness,
@@ -742,43 +722,40 @@ function drawMouth(p, a, f, jaw, viseme) {
     false,
     (u, v) => lower(u, v, 0.004),
   );
-  patch(
-    p,
-    24,
-    3,
-    (u, v) => f.at((2 * u - 1) * w, lerp(cavityBottom(u), cavityTop(u), v), plane + 0.001 + projection(u)),
-    tint(lip, "#280e1b", 0.94),
-  );
-  if (opened > 0.16 || labiodental)
-    patch(
-      p,
-      20,
-      2,
-      (t, v) => {
-        const u = 0.105 + 0.79 * t;
-        const depth = Math.min(0.026 + 0.01 * spread - 0.012 * round,
-          (cavityTop(u) - cavityBottom(u)) * (labiodental ? 0.83 : 0.39));
-        return f.at(
-          (2 * u - 1) * w,
-          cavityTop(u) - depth * Math.sin(PI * t) ** 0.45 * v,
-          plane + 0.003 + projection(u),
-        );
-      },
-      "#f7e9df",
-      true,
-    );
-  if (opened > 0.16 && !labiodental) {
-    patch(
-      p,
-      16,
-      3,
-      (t, v) => {
-        const u = 0.17 + 0.66 * t;
-        const height = opened * (0.031 + 0.043 * tongueLift) * Math.sin(PI * t);
-        return f.at((2 * u - 1) * w, cavityBottom(u) + height * v, plane + 0.003 + projection(u));
-      },
-      tint(lip, "#cb7b8c", 0.52),
-    );
+  // Tile the opening with three bands sharing the lip edges. Overlapping
+  // surfaces used to cut dark holes in the tongue and teeth on open vowels.
+  const showTeeth = opened > 0.16 || labiodental;
+  const showTongue = opened > 0.16 && !labiodental;
+  const teethBottom = (u) => {
+    const depth = Math.min(0.026 + 0.01 * spread - 0.018 * round,
+      (cavityTop(u) - cavityBottom(u)) * (labiodental ? 0.83 : 0.39));
+    const t = clamp((u - 0.1) / 0.8, 0, 1);
+    return cavityTop(u) - depth * Math.sin(PI * t) ** 0.45;
+  };
+  const tongueTop = (u) => {
+    const t = clamp((u - 0.17) / 0.66, 0, 1);
+    return cavityBottom(u) + opened * (0.031 + 0.043 * tongueLift) * Math.sin(PI * t);
+  };
+  const band = (lo, hi, rows, color) =>
+    patch(p, 24, rows, (u, v) => surface(u, v, lo, hi, 0), color);
+  band(showTongue ? tongueTop : cavityBottom, showTeeth ? teethBottom : cavityTop, 5, tint(lip, "#280e1b", 0.94));
+  if (showTeeth) band(teethBottom, cavityTop, 2, "#f7e9df");
+  if (showTongue) band(cavityBottom, tongueTop, 3, tint(lip, "#cb7b8c", 0.52));
+  // A moustache rides the upper lip so it stays visible as the mouth
+  // opens, spreads, and rounds. Keep the tips near the corners on vowels.
+  if (mustache) {
+    const thick = a.facialHair === "boxed_beard" || a.facialHair === "chevron";
+    const hair = tint(a.hairColor || "#332532", skin, 0.16);
+    for (const s of [-1, 1]) {
+      patch(p, 16, 3, (t, v) => {
+        const x = 0.003 + (0.10 + 0.43 * w) * t;
+        const u = Math.min(1, 0.5 + x / (2 * w));
+        const arch = Math.sin(PI * t);
+        const taper = (0.52 + 0.48 * arch ** 0.6) * (1 - t ** (thick ? 5 : 3));
+        const y = lipTop(u) + (0.008 * arch + (thick ? 0.056 : 0.039) * taper * v) - 0.006;
+        return f.at(s * x, y, 0.009 + (0.023 + projection(u)) * (1 - v));
+      }, hair, s < 0);
+    }
   }
   stroke(
     p,

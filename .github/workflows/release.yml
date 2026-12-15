@@ -39,6 +39,7 @@ jobs:
             dist/bot-embed.js
             dist/bot-sample-self-contained.js
             dist/tts.wasm
+            dist/neural.ttsn
           )
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${ASSETS[@]}" --clobber

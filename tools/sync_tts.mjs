@@ -1,9 +1,9 @@
-// Syncs built `tts.wasm`, `tts.js`, `src/glue.js`, and speaker profiles from the local `tts` repository
+// Syncs the built engine, neural voice, bindings and speaker profiles from the local `tts` repository
 // into `./vendor/tts/` so `bot.computer` runs as a pure HTML/CSS/JS static web app.
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const botRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const candidateTtsDirs = [
@@ -51,17 +51,27 @@ if (!fs.existsSync(pkgWasm)) {
   });
 }
 
+// Check the pair before replacing a working engine. A stale pkg/ directory may
+// predate the overlay format used by this checkout.
+const neural = fs.readFileSync(path.join(ttsDir, "overlays", "neural.ttsn"));
+const { initSync } = await import(pathToFileURL(path.join(ttsDir, "pkg", "tts.js")));
+const { TTS } = initSync(fs.readFileSync(pkgWasm));
+const voice = new TTS();
+voice.loadOverlay(neural);
+voice.free();
+
 const outProfiles = path.join(outDir, "profiles");
 fs.mkdirSync(outProfiles, { recursive: true });
 
 fs.copyFileSync(path.join(ttsDir, "pkg", "tts.wasm"), path.join(outDir, "tts.wasm"));
+fs.writeFileSync(path.join(outDir, "neural.ttsn"), neural);
 fs.copyFileSync(path.join(ttsDir, "pkg", "tts.js"), path.join(outDir, "tts.js"));
 fs.copyFileSync(path.join(ttsDir, "src", "glue.js"), path.join(outDir, "glue.js"));
 
 const profilesSrc = path.join(ttsDir, "profiles");
 if (fs.existsSync(profilesSrc)) {
   for (const name of fs.readdirSync(profilesSrc)) {
-    if (name.endsWith(".json")) {
+    if (name.startsWith("arctic_") && name.endsWith(".json")) {
       fs.copyFileSync(path.join(profilesSrc, name), path.join(outProfiles, name));
     }
   }
@@ -71,5 +81,5 @@ if (localVersion) fs.writeFileSync(versionFile, `${localVersion}\n`);
 
 const wasmStat = fs.statSync(path.join(outDir, "tts.wasm"));
 console.log(
-  `[sync-tts] Synced tts.wasm (${(wasmStat.size / 1024).toFixed(0)} KB), tts.js, glue.js & profiles from ${ttsDir} -> vendor/tts/`
+  `[sync-tts] Synced tts.wasm (${(wasmStat.size / 1024).toFixed(0)} KB), neural.ttsn, tts.js, glue.js & profiles from ${ttsDir} -> vendor/tts/`
 );

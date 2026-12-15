@@ -8,11 +8,14 @@ export function liveAvatarOptions(anim, nowMs, options = {}) {
   const blinkPhase = (nowMs - anim.blinkStartMs) / 145;
   const blink = blinkPhase >= 0 && blinkPhase < 1 ? Math.sin(blinkPhase * Math.PI) : 0;
   const x = anim.x;
+  // Studio and embedded portraits also pan slightly to fit a waving hand.
+  const frameWave = options.framing === "half" && anim.bodyMotion?.id === "wave";
+  const reduced = options.reducedMotion ?? reducedMotionQuery?.matches;
   return {
     ...sampleAvatarMotion(anim, nowMs, options),
     framing: options.framing,
     force: options.force,
-    cameraTime: options.smoothFraming && !(options.reducedMotion ?? reducedMotionQuery?.matches) ? nowMs : undefined,
+    cameraTime: (options.smoothFraming || frameWave) && !reduced ? nowMs : undefined,
     blink: Math.max(blink, x.shut),
     wink: x.wink,
     viseme: {

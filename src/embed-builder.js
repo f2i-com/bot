@@ -1,9 +1,11 @@
 // Self-Contained Local Script & Snippet Generator for bot.computer.
-// Packages `embed/bot-embed.js` + Gzipped Base64 `tts.wasm` + Customized Avatar + AIML XML
+// Packages the selected runtime, compressed speech assets, avatar and AIML XML
 // into a single zero-dependency local `.js` (or standalone `.html`) file!
 
 import { inspectAimlXml } from "./aiml-engine.js";
 import { embedRuntimeName } from "./embed-profile.js";
+import { TTS_WASM_URL, NEURAL_URL, voiceAssetUrls } from "./voice-assets.js";
+import { loadNeuralBytes } from "./voice-engine.js";
 
 // Prefer a question the author can try without first entering a topic or a conversation branch.
 export function pageGuideExamples(rules) {
@@ -26,7 +28,7 @@ export function pageGuideExamples(rules) {
 
 // Independent hosts and retries must not reuse another URL’s response or a failed fetch.
 const runtimeCache = new Map();
-const compressedWasmCache = new Map();
+const compressedAudioCache = new Map();
 const rawWasmCache = new Map();
 
 function loadCached(cache, url, load) {
@@ -48,7 +50,7 @@ export function slugifyBotName(name) {
   );
 }
 
-async function getRawWasmBytes(wasmUrl = "./vendor/tts/tts.wasm") {
+async function getRawWasmBytes(wasmUrl) {
   return loadCached(rawWasmCache, wasmUrl, async () => {
     const response = await fetch(wasmUrl);
     if (!response.ok) throw new Error(`Could not fetch ${wasmUrl} (${response.status})`);
@@ -77,16 +79,16 @@ function bytesToBase64(bytes) {
   return btoa(parts.join(""));
 }
 
-async function getCompressedWasmBase64(wasmUrl = "./vendor/tts/tts.wasm") {
-  return loadCached(compressedWasmCache, wasmUrl, async () => {
-    const raw = await getRawWasmBytes(wasmUrl);
+async function getCompressedBase64(url, load) {
+  return loadCached(compressedAudioCache, url, async () => {
+    const raw = await load(url);
     return bytesToBase64(await gzipBytesInBrowser(raw));
   });
 }
 
 async function getEmbedRuntimeSource(embedJsUrl = "./embed/bot-embed.js") {
   return loadCached(runtimeCache, embedJsUrl, async () => {
-    const response = await fetch(embedJsUrl);
+    const response = await fetch(embedJsUrl, { cache: "no-cache" });
     if (!response.ok) throw new Error(`Could not fetch ${embedJsUrl} (${response.status})`);
     return response.text();
   });
@@ -110,26 +112,43 @@ function exportConfig(fullBotConfig) {
   }
   if (config.speechEnabled === false) {
     delete config.wasmUrl;
+    delete config.voiceEngine;
     delete config.voice;
   }
+  if (config.speechEnabled === false || config.voiceEngine === "classic") delete config.neuralUrl;
   return config;
+}
+
+// The SDK sample and the Studio's one-file exports use the same bootstrap.
+export function packBotData(config, wasmGzB64, neuralGzB64) {
+  return [
+    `(function(){`,
+    ...(wasmGzB64 ? [`  globalThis.__BOT_COMPUTER_EMBEDDED_WASM_GZ__ = "${wasmGzB64}";`] : []),
+    ...(neuralGzB64 ? [`  globalThis.__BOT_COMPUTER_EMBEDDED_NEURAL_GZ__ = "${neuralGzB64}";`] : []),
+    `  globalThis.__BOT_COMPUTER_AUTO_CONFIG__ = ${safeJsonForScript(config)};`,
+    `})();`,
+  ].join("\n");
 }
 
 /**
  * Builds a 100% self-contained single `.js` file containing:
- *  - Compressed `tts.wasm` (24 kHz physical vocal-tract synthesizer + 200 Hz visemes)
+ *  - Compressed `tts.wasm` and `neural.ttsn` when selected
  *  - Complete sculpted Avatar + Voice settings
  *  - Complete embedded AIML XML knowledge base
  *  - Shadow DOM Website Companion Widget
  */
 export async function buildSelfContainedBotJs(fullBotConfig, urls = {}) {
-  const [runtimeSrc, wasmGzB64] = await Promise.all([
+  const speech = fullBotConfig.speechEnabled !== false;
+  const [runtimeSrc, wasmGzB64, neuralGzB64] = await Promise.all([
     getEmbedRuntimeSource(urls.embedJsUrl || `./embed/${embedRuntimeName(fullBotConfig)}`),
-    fullBotConfig.speechEnabled === false ? null : getCompressedWasmBase64(urls.wasmUrl || "./vendor/tts/tts.wasm"),
+    speech ? getCompressedBase64(urls.wasmUrl || TTS_WASM_URL, getRawWasmBytes) : null,
+    speech && fullBotConfig.voiceEngine !== "classic"
+      ? getCompressedBase64(urls.neuralUrl || NEURAL_URL, loadNeuralBytes) : null,
   ]);
 
   const cleanConfig = exportConfig(fullBotConfig);
   delete cleanConfig.wasmUrl;
+  delete cleanConfig.neuralUrl;
   delete cleanConfig.aimlUrl;
 
   return [
@@ -141,10 +160,7 @@ export async function buildSelfContainedBotJs(fullBotConfig, urls = {}) {
     // block by the standalone demo page, where that text would end the script early.
     ` * Usage: add a script tag with src="./${slugifyBotName(cleanConfig.name)}-bot.js" and the defer attribute.`,
     ` */`,
-    `(function(){`,
-    ...(wasmGzB64 ? [`  globalThis.__BOT_COMPUTER_EMBEDDED_WASM_GZ__ = "${wasmGzB64}";`] : []),
-    `  globalThis.__BOT_COMPUTER_AUTO_CONFIG__ = ${safeJsonForScript(cleanConfig)};`,
-    `})();`,
+    packBotData(cleanConfig, wasmGzB64, neuralGzB64),
     runtimeSrc,
   ].join("\n");
 }
@@ -243,9 +259,13 @@ ${selfContainedJs}
 export function generateEmbedSnippets(fullBotConfig, studioBase = "https://bot.computer/") {
   const slug = slugifyBotName(fullBotConfig.name);
   const name = embedRuntimeName(fullBotConfig);
-  const runtimeUrl = new URL("embed/" + name, studioBase).href;
-  const hostedConfig = exportConfig({ ...fullBotConfig, wasmUrl: new URL("vendor/tts/tts.wasm", studioBase).href });
-  const externalConfig = exportConfig({ ...fullBotConfig, wasmUrl: "./tts.wasm", aimlUrl: `./${slug}-brain.aiml` });
+  const runtimeUrl = new URL("embed/" + name, studioBase);
+  const hostedConfig = exportConfig({ ...fullBotConfig, ...voiceAssetUrls(studioBase) });
+  // A cached runtime may predate support for the selected voice model.
+  if (hostedConfig.wasmUrl) runtimeUrl.search = new URL(hostedConfig.wasmUrl).search;
+  const externalConfig = exportConfig({
+    ...fullBotConfig, wasmUrl: "./tts.wasm", neuralUrl: "./neural.ttsn", aimlUrl: `./${slug}-brain.aiml`,
+  });
   delete externalConfig.aimlXml;
 
   // Site-owner text can include quotes, literal entity names, and AIML markup.
@@ -282,9 +302,14 @@ export function triggerBrowserDownload(filename, content, mimeType = "applicatio
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
-export async function downloadRawWasmFile(wasmUrl = "./vendor/tts/tts.wasm") {
+export async function downloadRawWasmFile(wasmUrl = TTS_WASM_URL) {
   const raw = await getRawWasmBytes(wasmUrl);
   triggerBrowserDownload("tts.wasm", raw, "application/wasm");
+}
+
+export async function downloadNeuralFile(neuralUrl = NEURAL_URL) {
+  const raw = await loadNeuralBytes(neuralUrl);
+  triggerBrowserDownload("neural.ttsn", raw);
 }
 
 export async function downloadEmbedRuntimeFile(embedJsUrl = "./embed/bot-embed.js") {

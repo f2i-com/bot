@@ -57,6 +57,7 @@ export function presetCharacters() {
     own: false,
     avatar: p.avatar,
     persona: normalizePersona(p.persona),
+    voiceEngine: "neural",
     voice: { gender: p.voiceOverrides?.gender || "female", preset: p.voicePreset || "", settings: p.voiceOverrides || null },
     pitchHz: p.voiceOverrides?.pitchHz || 160,
     // A website job ("Website Concierge") reads oddly in a chat, so here they are someone to talk to.
@@ -112,6 +113,7 @@ export function studioCharacter(saved) {
     own: true,
     avatar: { ...DEFAULT_AVATAR, ...(saved.avatar && typeof saved.avatar === "object" ? saved.avatar : {}) },
     persona,
+    voiceEngine: saved.voiceEngine === "classic" ? "classic" : "neural",
     // The studio saves every voice setting, so they are applied as they are. A design saved before
     // the voice had loaded has none, and speaks with the voice of the character it started from.
     voice: settings
@@ -158,20 +160,31 @@ export function alignCaption(displayText, timed) {
   const owner = [];
   let cur = -1;
   let part = 0;
+  let sounds = 0;
   let complete = true;
   const advance = () => {
-    cur = Math.min(cur + 1, labels.length - 1);
-    while (cur < labels.length - 1 && !parts[cur].length) cur++; // "♪" and dashes are not spoken
+    cur = Math.min(cur + 1, parts.length - 1);
+    while (cur < parts.length - 1 && !parts[cur].length) cur++; // "♪" and dashes are not spoken
     part = 0;
   };
-  for (const word of spoken) {
+  for (const [i, word] of spoken.entries()) {
+    // The transcript strips sound tags, but each one has its own timing in the audio.
+    const caption = captionForSpokenWord(timed[i].word);
+    if (caption !== timed[i].word) {
+      const at = cur + 1 + sounds;
+      labels.splice(at, 0, caption);
+      owner.push(at);
+      sounds++;
+      complete = true;
+      continue;
+    }
     if (complete) advance();
     if (part < parts[cur].length && same(word, parts[cur][part])) {
       part++;
     } else {
       // The voice has moved on if this word starts one of the next few written words; the
       // words before it were read as something else (a number, a time, a symbol).
-      for (let ahead = cur + 1; ahead < Math.min(labels.length, cur + 4); ahead++) {
+      for (let ahead = cur + 1; ahead < Math.min(parts.length, cur + 4); ahead++) {
         if (parts[ahead].length && same(word, parts[ahead][0])) {
           cur = ahead;
           part = 1;
@@ -180,18 +193,18 @@ export function alignCaption(displayText, timed) {
       }
     }
     complete = parts[cur].length > 0 && part >= parts[cur].length;
-    owner.push(cur);
+    owner.push(cur + sounds);
   }
   return { labels, owner };
 }
 
 /** Splits caption words into screen-sized pages, ending pages at the ends of sentences. */
-export function paginate(labels) {
+export function paginate(labels, maxWords = 12) {
   const pages = [];
   let page = [];
   labels.forEach((label, i) => {
     page.push(i);
-    if (page.length >= 12 || (page.length >= 3 && /[.!?]["')]*$/.test(label))) {
+    if (page.length >= maxWords || (page.length >= 3 && /[.!?]["')]*$/.test(label))) {
       pages.push(page);
       page = [];
     }

@@ -299,6 +299,7 @@ export class AvatarTurntable {
       wink = 0,
       force = false,
       pose = null,
+      waving = false,
       movementSpace = false,
       presenting = false,
       pointingPan = 0,
@@ -399,6 +400,7 @@ export class AvatarTurntable {
       framing,
       mouthKey,
       eyeKey,
+      waving,
       movementSpace,
       presenting,
       pointingPan,
@@ -421,9 +423,17 @@ export class AvatarTurntable {
     // two-arm wingspan would spend much of the canvas on empty space.
     const pointing = framing === "half" && (pose?.leftPoint || pose?.rightPoint);
     let focusX = pointing ? pointingPan * 0.18 * presentingWidth : 0;
-    const halfWidth = framing === "bust" || framing === "portrait"
+    let halfWidth = framing === "bust" || framing === "portrait"
       ? Math.max(0.84 * design.headScale, this.bounds.headRadius + 0.05)
       : Math.max(stageSpace ? 3.7 : 0, presentingWidth * (pointing ? 0.82 : 1), this.bounds.radius + 0.1);
+    if (waving && framing === "half") {
+      // Reserve the bent arm's reach once, biased toward the waving hand.
+      // On a wide stage there is already room, so leave the face centered.
+      const reach = this.bounds.shoulders + 1.55 * this.bounds.arm.reach;
+      const available = (top - base) * width / (2 * height);
+      focusX = -Math.cos(this.yaw) * clamp(reach - available, 0, 0.42);
+      halfWidth = Math.max(halfWidth, reach - Math.abs(focusX));
+    }
     let halfHeight = Math.max((top - base) / 2, (halfWidth * height) / width);
     if (pointing) focus = Math.min(focus, Math.max(top, armTop) - 0.91 * halfHeight);
     const previous = this.camera;
@@ -434,7 +444,7 @@ export class AvatarTurntable {
     }
     const targetFocus = focus, targetX = focusX, targetHeight = halfHeight;
     if (this.cameraMove) {
-      const t = clamp((cameraTime - this.cameraMove.start) / 360, 0, 1);
+      const t = clamp((cameraTime - this.cameraMove.start) / (waving ? 180 : 360), 0, 1);
       const eased = t * t * (3 - 2 * t);
       focus = this.cameraMove.focus + (focus - this.cameraMove.focus) * eased;
       focusX = this.cameraMove.focusX + (focusX - this.cameraMove.focusX) * eased;

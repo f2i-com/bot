@@ -43,14 +43,13 @@
   <link rel="preload" href="./vendor/fonts/bricolage-grotesque-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./styles.css">
 
-  <!-- Fetch the app's modules and the voice engine in parallel instead of one import at a time. -->
+  <!-- Fetch the app's modules in parallel. -->
   <link rel="modulepreload" href="./src/app.js">
   <link rel="modulepreload" href="./src/avatar-renderer.js">
   <link rel="modulepreload" href="./src/aiml-engine.js">
   <link rel="modulepreload" href="./src/embed-widget-core.js">
   <link rel="modulepreload" href="./src/embed-builder.js">
   <link rel="modulepreload" href="./vendor/tts/tts.js">
-  <link rel="preload" href="./vendor/tts/tts.wasm" as="fetch" type="application/wasm" crossorigin>
 
   <!-- Structured data so search engines can describe the site and the app accurately. -->
   <script type="application/ld+json">
@@ -253,7 +252,7 @@
       <article class="feature-card">
         <div class="feat-icon"><svg class="ic"><use href="#i-voice"/></svg></div>
         <h3>Find its voice</h3>
-        <p>Tune the pitch and texture. Its lips follow the speech 200 times a second.</p>
+        <p>Tune a neural voice and watch the lips follow every word, laugh and sigh.</p>
       </article>
       <article class="feature-card">
         <div class="feat-icon"><svg class="ic"><use href="#i-chat"/></svg></div>
@@ -696,9 +695,17 @@
             <div class="tab-content" id="tabVoice" role="tabpanel" aria-labelledby="tabBtnVoice" hidden>
               <div class="control-block">
                 <div class="block-head">
-                  <h3>Voice</h3>
+                  <h3>Voice engine</h3>
+                  <div class="seg" id="voiceEngineSeg" role="group" aria-label="Voice engine" aria-describedby="voiceEngineNote">
+                    <button type="button" data-engine="neural" aria-pressed="true" class="active" disabled>Neural</button>
+                    <button type="button" data-engine="classic" aria-pressed="false" disabled>Classic</button>
+                  </div>
+                </div>
+                <p class="block-note" id="voiceEngineNote" role="status">Loading the voice in your browser…</p>
+                <div class="block-head">
+                  <h3>Speaker</h3>
                   <div class="head-actions">
-                    <div class="seg" id="voiceGenderSeg" role="group" aria-label="Vocal tract">
+                    <div class="seg" id="voiceGenderSeg" role="group" aria-label="Voice">
                       <button type="button" data-vgender="female" class="active">Female</button>
                       <button type="button" data-vgender="male">Male</button>
                     </div>
@@ -715,7 +722,7 @@
 
               <div class="control-block">
                 <div class="block-head">
-                  <h3>Larynx and vocal tract</h3>
+                  <h3>Tune the voice</h3>
                   <div class="seg" id="glottalSourceSeg" role="group" aria-label="Glottal source model">
                     <button type="button" data-folds="false" class="active">LF pulse</button>
                     <button type="button" data-folds="true">Two-mass folds</button>
@@ -1092,6 +1099,7 @@
           <div class="install-files" id="multiFileDownloads" hidden>
             <button type="button" id="dlEmbedRuntimeBtn" class="btn sm"><svg class="ic"><use href="#i-download"/></svg>bot-embed.js</button>
             <button type="button" id="dlRawWasmBtn" class="btn sm"><svg class="ic"><use href="#i-download"/></svg>tts.wasm</button>
+            <button type="button" id="dlNeuralBtn" class="btn sm"><svg class="ic"><use href="#i-download"/></svg>neural.ttsn</button>
             <button type="button" id="dlAimlOnlyBtn" class="btn sm"><svg class="ic"><use href="#i-download"/></svg><span id="installBrainFilename">aria-brain.aiml</span></button>
           </div>
 

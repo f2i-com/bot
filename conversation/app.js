@@ -10,6 +10,8 @@
 // You can talk with one of the starting characters, or with the bot you designed in the studio.
 
 import initTTS, { TTS } from "../vendor/tts/tts.js";
+import { TTS_WASM_URL, NEURAL_URL } from "../src/voice-assets.js";
+import { enableNeuralVoice, loadNeuralBytes } from "../src/voice-engine.js";
 import { AIMLEngine, BASE_AIML_XML, STARTER_AIML_PACKS, parseSpeechCues, replyDisplayText, stripSpeechTags } from "../src/aiml-engine.js";
 import {
   createAnimState,
@@ -104,6 +106,8 @@ let STT = null;
 let stt = null; // speech recognition; listen() runs its own copy in a Web Worker
 let session = null; // the open microphone
 let micRequest = 0;
+let engineReady = null; // one shared WASM instance
+let voiceReady = null; // resolves when the selected voice is ready or unavailable
 let voice = null; // the character's TTS voice
 let brain = null; // the character's AIML engine
 let characters = []; // who you can talk with: your own bot (if you made one) and the starting six
@@ -116,7 +120,7 @@ let replyChips = null;
 let characterSeq = 0;
 
 const live = {
-  voice: "loading", // the text conversation also works while the voice loads or if it is unavailable
+  voice: "loading", // "loading" | "neural" | "classic" | "failed"
   stt: "loading", // speech recognition: "loading" | "ready" | "failed"
   sttProgress: 0,
   mic: "off", // "off" | "starting" | "on"
@@ -170,20 +174,7 @@ async function boot() {
   for (const el of [els.characterSelect, els.typeInput, els.sendBtn]) el.disabled = false;
   render();
   requestAnimationFrame(tick);
-  loadVoiceEngine();
   loadRecognizer();
-}
-
-async function loadVoiceEngine() {
-  try {
-    await initTTS();
-    live.voice = "ready";
-    await loadCharacterVoice(character, characterSeq);
-  } catch (err) {
-    console.warn("[conversation] the voice could not be loaded:", err);
-    live.voice = "failed";
-  }
-  render();
 }
 
 async function loadRecognizer() {
@@ -274,8 +265,7 @@ function makeBrain(c) {
   return { engine, rulesError };
 }
 
-async function makeVoice(c) {
-  const v = new TTS(c.voice.gender);
+async function configureVoice(v, c) {
   try {
     if (c.voice.preset.startsWith("arctic_")) {
       const resp = await fetch(new URL(`../vendor/tts/profiles/${c.voice.preset}.json`, import.meta.url));
@@ -283,17 +273,37 @@ async function makeVoice(c) {
     } else if (c.voice.preset) {
       v.configure(c.voice.preset);
     }
+  } catch (err) {
+    console.warn("[conversation] voice profile:", err);
+  }
+  try {
     if (c.voice.settings) v.configure(c.voice.settings);
   } catch (err) {
     console.warn("[conversation] voice settings:", err);
   }
-  return v;
 }
 
 async function loadCharacterVoice(next, seq) {
-  const nextVoice = await makeVoice(next);
-  if (seq !== characterSeq) nextVoice.free();
-  else voice = nextVoice;
+  let nextVoice;
+  try {
+    await (engineReady ??= initTTS(TTS_WASM_URL));
+    if (seq !== characterSeq) return;
+    nextVoice = new TTS(next.voice.gender);
+    await configureVoice(nextVoice, next);
+    if (seq !== characterSeq) return nextVoice.free();
+    const neural = next.voiceEngine === "neural" &&
+      await enableNeuralVoice(nextVoice, () => loadNeuralBytes(NEURAL_URL));
+    if (seq !== characterSeq) return nextVoice.free();
+    voice = nextVoice;
+    live.voice = neural ? "neural" : "classic";
+  } catch (err) {
+    nextVoice?.free();
+    if (seq !== characterSeq) return;
+    if (!nextVoice) engineReady = null;
+    console.warn("[conversation] the voice could not be loaded:", err);
+    live.voice = "failed";
+  }
+  render();
 }
 
 /**
@@ -309,6 +319,8 @@ async function selectCharacter(id, { greet = true, refresh = false } = {}) {
   if (voice) voice.free();
   voice = null;
   character = next;
+  live.voice = "loading";
+  voiceReady = loadCharacterVoice(next, seq);
   if (switching) anim = createAnimState();
   const made = makeBrain(next);
   brain = made.engine;
@@ -325,8 +337,7 @@ async function selectCharacter(id, { greet = true, refresh = false } = {}) {
   if (made.rulesError && next.own && !refresh) {
     addNote(`Your rules have an XML error (${made.rulesError}), so ${next.name} only knows small talk for now. Fix it in the studio and it updates here.`);
   }
-  if (live.voice === "ready") await loadCharacterVoice(next, seq);
-  if (greet && seq === characterSeq) {
+  if (greet) {
     live.greeted = true;
     await characterSpeaksLine(next.greeting);
   }
@@ -385,11 +396,22 @@ function audio() {
  * line ends or is interrupted. With the sound off the gestures and caption still play, at
  * reading pace.
  */
-function characterSpeaks(speechText, cues, cueWords, displayText) {
+async function characterSpeaks(speechText, cues, cueWords, displayText) {
+  finishPlayback(true);
+  const audible = Boolean(stripSpeechTags(speechText)) || cues.some((c) => c.sound);
+  const ctx = prefs.sound && audible && live.voice !== "failed" ? audio() : null;
+  // The transcript is already visible. Keep this first line interruptible while the model loads.
+  if (ctx && live.voice === "loading") {
+    const pending = { kind: "loading" };
+    const interrupted = new Promise((resolve) => { pending.resolve = resolve; });
+    playback = pending;
+    render();
+    await Promise.race([voiceReady, interrupted]);
+    if (playback !== pending) return;
+  }
+  // Leave the mouth visible when a phone in landscape has very little room for the stage.
+  const pageSize = els.avatarCanvas.clientHeight < 220 ? 6 : 12;
   return new Promise((resolve) => {
-    finishPlayback(true);
-    const audible = Boolean(stripSpeechTags(speechText)) || cues.some((c) => c.sound);
-    const ctx = prefs.sound && voice && audible ? audio() : null;
     let speech = null;
     if (ctx && voice) {
       try {
@@ -413,7 +435,7 @@ function characterSpeaks(speechText, cues, cueWords, displayText) {
         timeline: buildCueTimeline(speech, cues, cueWords),
         labels,
         owner,
-        pages: paginate(labels),
+        pages: paginate(labels, pageSize),
         captionKey: "",
         resolve,
       };
@@ -427,9 +449,10 @@ function characterSpeaks(speechText, cues, cueWords, displayText) {
       playback = {
         kind: "silent",
         startMs: performance.now(),
+        holdMs,
         timeline,
         labels,
-        pages: [labels.map((_, i) => i)],
+        pages: paginate(labels, pageSize),
         captionKey: "",
         resolve,
         timer: setTimeout(() => finishPlayback(false), holdMs),
@@ -484,9 +507,10 @@ function showCaption(p, tSec) {
       active = inWord || sameNext ? p.owner[i] : -1;
     }
   } else {
-    started = p.labels.length - 1;
+    started = Math.min(p.labels.length - 1, Math.floor(p.labels.length * tSec * 1000 / p.holdMs));
   }
   const pageIndex = Math.max(0, p.pages.findIndex((page) => page.includes(Math.max(0, started))));
+  if (p.kind === "silent") started = p.pages[pageIndex].at(-1);
   const key = `${pageIndex}:${started}:${active}`;
   if (key === p.captionKey) return;
   p.captionKey = key;
@@ -653,6 +677,7 @@ async function releaseMic() {
 async function withMicHeld(speak) {
   const seq = ++live.turnSeq;
   await holdMic();
+  if (seq !== live.turnSeq) return;
   await speak();
   if (seq === live.turnSeq) await releaseMic();
 }
@@ -894,7 +919,7 @@ function render() {
   if (playback) {
     const how = touchScreen.matches ? `Tap ${name} to interrupt.` : `Click ${name} or press Esc to interrupt.`;
     const doing = playback.kind === "voice" ? "is talking" : "is replying";
-    setStatus(`${name} ${doing}. ${how}`, "bot");
+    setStatus(playback.kind === "loading" ? `Loading ${name}’s voice. ${how}` : `${name} ${doing}. ${how}`, "bot");
   } else if (live.thinking) setStatus("Thinking…", "bot");
   else if (live.mic === "starting") setStatus("Opening the microphone…");
   else if (live.mic === "on" && (live.userSpeaking || live.draft)) setStatus("Hearing you…", "you");
@@ -906,7 +931,8 @@ function render() {
         ? "Getting speech recognition ready…"
         : `Loading speech recognition, ${Math.round(live.sttProgress * 100)}%. You can type while it loads.`
     );
-  } else if (live.voice === "failed") setStatus("Voice output is unavailable. You can still chat by voice or text.");
+  } else if (live.voice === "loading" && prefs.sound) setStatus(`Loading ${name}’s voice. You can type while it loads.`);
+  else if (live.voice === "failed") setStatus("Voice output is unavailable. You can still chat by voice or text.");
   else setStatus("The microphone is off. Press Start talking, or type below.");
 
   els.talkBtn.classList.toggle("on", live.mic !== "off");
@@ -914,11 +940,15 @@ function render() {
   els.talkBtn.disabled = live.stt !== "ready";
   els.interruptBtn.hidden = !playback;
   els.interruptBtn.setAttribute("aria-label", `Interrupt ${name}`);
-  els.soundBtn.disabled = live.voice === "failed";
+  els.soundBtn.disabled = live.voice === "failed" || !(window.AudioContext || window.webkitAudioContext);
   const soundOn = prefs.sound && !els.soundBtn.disabled;
-  const soundLabel = els.soundBtn.disabled ? "Voice unavailable" : soundOn ? "Sound on" : "Sound off";
+  const voiceLabel = live.voice === "loading" ? "Loading voice…" : live.voice === "neural" ? "Neural voice" : "Classic voice";
+  const soundLabel = els.soundBtn.disabled ? "Voice unavailable" : soundOn ? voiceLabel : "Sound off";
   els.soundBtn.setAttribute("aria-pressed", String(soundOn));
-  els.soundBtn.title = soundLabel;
+  els.soundBtn.title = soundOn && live.voice === "classic" && character?.voiceEngine === "neural"
+    ? "Neural voice unavailable. Using the classic voice."
+    : soundLabel;
+  els.soundBtn.setAttribute("aria-label", els.soundBtn.title);
   $("soundText").textContent = soundLabel;
 }
 
@@ -975,7 +1005,7 @@ function setupControls() {
   els.soundBtn.onclick = () => {
     prefs.sound = !prefs.sound;
     savePrefs();
-    if (!prefs.sound && playback && playback.kind === "voice") finishPlayback(true);
+    if (!prefs.sound && playback && playback.kind !== "silent") finishPlayback(true);
     render();
   };
 
@@ -1078,8 +1108,9 @@ function tick(nowMs) {
     showCaption(p, t);
     botLevel = sampled ? clamp(sampled.energy * 1.15, 0, 1) : 0;
   } else if (p && p.kind === "silent") {
-    runDueCues(anim, p.timeline, (performance.now() - p.startMs) / 1000, nowMs);
-    showCaption(p, 0);
+    const t = (performance.now() - p.startMs) / 1000;
+    runDueCues(anim, p.timeline, t, nowMs);
+    showCaption(p, t);
   }
 
   const gaze = live.userSpeaking || live.draft || live.thinking ? lookAtYou : pointer.active ? pointer : null;
