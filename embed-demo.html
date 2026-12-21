@@ -301,6 +301,7 @@
     window.addEventListener("DOMContentLoaded", async () => {
       const bot = await window.BotComputer.mount({
         name: "Aria",
+        voice: window.BotComputer.AVATAR_PRESETS[0].voiceOverrides,
         role: "AcmeCloud Concierge",
         company: "AcmeCloud",
         greeting: "[wave] Hi, I'm Aria! Ask me where to find pricing or how to change my look.",

@@ -4,7 +4,7 @@
 
 import { inspectAimlXml } from "./aiml-engine.js";
 import { embedRuntimeName } from "./embed-profile.js";
-import { TTS_WASM_URL, NEURAL_URL, voiceAssetUrls } from "./voice-assets.js";
+import { TTS_WASM_URL, NEURAL_URL, embedAssetUrl, voiceAssetUrls } from "./voice-assets.js";
 import { loadNeuralBytes } from "./voice-engine.js";
 
 // Prefer a question the author can try without first entering a topic or a conversation branch.
@@ -86,7 +86,7 @@ async function getCompressedBase64(url, load) {
   });
 }
 
-async function getEmbedRuntimeSource(embedJsUrl = "./embed/bot-embed.js") {
+async function getEmbedRuntimeSource(embedJsUrl = embedAssetUrl("bot-embed.js")) {
   return loadCached(runtimeCache, embedJsUrl, async () => {
     const response = await fetch(embedJsUrl, { cache: "no-cache" });
     if (!response.ok) throw new Error(`Could not fetch ${embedJsUrl} (${response.status})`);
@@ -140,7 +140,7 @@ export function packBotData(config, wasmGzB64, neuralGzB64) {
 export async function buildSelfContainedBotJs(fullBotConfig, urls = {}) {
   const speech = fullBotConfig.speechEnabled !== false;
   const [runtimeSrc, wasmGzB64, neuralGzB64] = await Promise.all([
-    getEmbedRuntimeSource(urls.embedJsUrl || `./embed/${embedRuntimeName(fullBotConfig)}`),
+    getEmbedRuntimeSource(urls.embedJsUrl || embedAssetUrl(embedRuntimeName(fullBotConfig))),
     speech ? getCompressedBase64(urls.wasmUrl || TTS_WASM_URL, getRawWasmBytes) : null,
     speech && fullBotConfig.voiceEngine !== "classic"
       ? getCompressedBase64(urls.neuralUrl || NEURAL_URL, loadNeuralBytes) : null,
@@ -312,7 +312,7 @@ export async function downloadNeuralFile(neuralUrl = NEURAL_URL) {
   triggerBrowserDownload("neural.ttsn", raw);
 }
 
-export async function downloadEmbedRuntimeFile(embedJsUrl = "./embed/bot-embed.js") {
+export async function downloadEmbedRuntimeFile(embedJsUrl) {
   const src = await getEmbedRuntimeSource(embedJsUrl);
   triggerBrowserDownload("bot-embed.js", src, "text/javascript; charset=utf-8");
 }

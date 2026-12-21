@@ -25,6 +25,9 @@ execFileSync(process.execPath, [path.join(root, "tools", "build_embed.mjs")], {
 fs.rmSync(distDir, { recursive: true, force: true });
 fs.mkdirSync(siteDir, { recursive: true });
 
+// Static hosts can cache JavaScript longer than HTML. Keep entry points, preloads
+// and their relative imports on the same release, including the voice asset URLs.
+const { version } = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
 function copyRecursive(src, dest) {
   const stat = fs.statSync(src);
   if (stat.isDirectory()) {
@@ -32,6 +35,14 @@ function copyRecursive(src, dest) {
     for (const entry of fs.readdirSync(src)) {
       copyRecursive(path.join(src, entry), path.join(dest, entry));
     }
+  } else if (src.endsWith(".html")) {
+    const html = fs.readFileSync(src, "utf8");
+    const localAsset = /(<(?:script|link)\b[^>]*?\b(?:src|href)="\.{1,2}\/[^"]+\.(?:js|css))"/g;
+    fs.writeFileSync(dest, html.replace(localAsset, `$1?v=${version}"`));
+  } else if (src.endsWith(".js") && /^(src|conversation)[\\/]/.test(path.relative(root, src))) {
+    const js = fs.readFileSync(src, "utf8");
+    const localModule = /(\b(?:from\s+|import\()["']\.{1,2}\/[^"']+\.js)(["'])/g;
+    fs.writeFileSync(dest, js.replace(localModule, `$1?v=${version}$2`));
   } else {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.copyFileSync(src, dest);

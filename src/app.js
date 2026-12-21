@@ -1,5 +1,5 @@
 import initTTS, { TTS, encodeWav } from "../vendor/tts/tts.js";
-import { TTS_WASM_URL, NEURAL_URL } from "./voice-assets.js";
+import { TTS_WASM_URL, NEURAL_URL, embedAssetUrl } from "./voice-assets.js";
 import { enableNeuralVoice, loadNeuralBytes } from "./voice-engine.js";
 import { LiveAvatar } from "./turntable/live-avatar.js";
 import {
@@ -133,13 +133,17 @@ const FEATURES_SLIDERS = [
 ];
 
 const VOICE_SLIDERS = [
+  ["neuralAmount", "Timbre strength", 0, 1, 0.01, ""],
+  ["neuralBlend", "Speaker blend", 0, 1, 0.01, ""],
+  ["neuralWeight", "Vocal weight", -1, 1, 0.01, ""],
+  ["neuralBrightness", "Timbre brightness", -1, 1, 0.01, ""],
   ["pitchHz", "Pitch (F0)", 65, 320, 1, " Hz"],
   ["tractLengthCm", "Vocal tract length", 12.4, 21.0, 0.1, " cm"],
   ["speed", "Speaking rate", 0.60, 1.65, 0.01, "×"],
   ["expressiveness", "Inflection", 0, 2.2, 0.02, ""],
   ["pauses", "Pause length", 0.3, 3, 0.05, "×"],
   ["breaths", "Sentence breaths", 0, 1, 0.01, ""],
-  ["brightness", "Brightness", -12, 12, 0.5, " dB"],
+  ["brightness", "Output brightness", -12, 12, 0.5, " dB"],
   ["laughter", "Laughing while speaking", 0, 1, 0.01, ""],
   ["warmth", "Warmth", 0, 1, 0.01, ""],
   ["breathiness", "Breathiness", 0, 0.75, 0.01, ""],
@@ -1212,6 +1216,7 @@ function buildVoiceSliders() {
   for (const [key, label, min, max, step, unit] of VOICE_SLIDERS) {
     const wrap = document.createElement("div");
     wrap.className = "slider-item";
+    wrap.hidden = key.startsWith("neural");
     const id = `sl_vc_${key}`;
     wrap.innerHTML = `
       <div class="slider-top">
@@ -1403,6 +1408,8 @@ function syncVoiceControls() {
   const neural = studioVoice.hasOverlay();
   const physical = !neural || s.whisper;
   $("glottalSourceSeg").hidden = !physical;
+  $("neuralTimbreField").hidden = physical;
+  $("neuralTimbre").value = String(s.neuralCharacter);
   $("voiceEngineNote").textContent = neural
     ? "Neural speech and vocal sounds run locally with a 4.74 MiB model. Whispers and singing use Classic."
     : state.voiceEngine === "classic"
@@ -1414,8 +1421,8 @@ function syncVoiceControls() {
 
   for (const input of document.querySelectorAll("input[data-vc-key]")) {
     const key = input.dataset.vcKey;
-    input.closest(".slider-item").hidden = !physical && CLASSIC_CONTROLS.has(key);
-    input.disabled = false;
+    input.closest(".slider-item").hidden = physical ? key.startsWith("neural") : CLASSIC_CONTROLS.has(key);
+    input.disabled = key === "neuralAmount" && !s.neuralCharacter;
     if (s[key] !== undefined) {
       input.value = s[key];
       const span = $(`val_vc_${key}`);
@@ -3225,6 +3232,14 @@ function bindStudioEvents() {
       if ($("autoAuditionVoiceCheck").checked) speakStudioLine(`Switched to a ${btn.dataset.vgender} vocal tract.`);
     };
   }
+  $("neuralTimbre").onchange = (event) => {
+    if (!studioVoice) return;
+    studioVoiceRevision++;
+    studioVoice.configure({ neuralCharacter: Number(event.target.value) });
+    syncVoiceControls();
+    schedulePreviewSync();
+    if ($("autoAuditionVoiceCheck").checked) speakStudioLine(`Hi, I'm ${state.name}!`);
+  };
   for (const btn of $("glottalSourceSeg").querySelectorAll("button")) {
     btn.onclick = () => {
       if (!studioVoice) return setStudioStatus(voiceUnavailableMessage());
@@ -3323,8 +3338,11 @@ function bindStudioEvents() {
       studioVoiceRevision++;
       if (parsed.voice && typeof parsed.voice === "object") {
         const voice = retuneSavedVoice(parsed.voice, parsed);
-        if (studioVoice) studioVoice.configure(voice);
-        else savedVoiceSettings = voice;
+        if (studioVoice) {
+          // configure(object) is a patch. Older designs have no neural timbre settings.
+          studioVoice.configure(voice.gender === "male" ? "male" : "female");
+          studioVoice.configure(voice);
+        } else savedVoiceSettings = voice;
       }
       await switchStudioEngine(state.voiceEngine);
       syncAllAvatarControls();
@@ -3683,7 +3701,7 @@ function bindStudioEvents() {
       toast(`Could not download ${label}: ${err.message}`, { error: true, ms: 4500 });
     }
   };
-  $("dlEmbedRuntimeBtn").onclick = guardedDownload(() => downloadEmbedRuntimeFile("./embed/" + embedRuntimeName(getFullBotExportConfig())), "bot-embed.js");
+  $("dlEmbedRuntimeBtn").onclick = guardedDownload(() => downloadEmbedRuntimeFile(embedAssetUrl(embedRuntimeName(getFullBotExportConfig()))), "bot-embed.js");
   $("dlRawWasmBtn").onclick = guardedDownload(downloadRawWasmFile, "tts.wasm");
   $("dlNeuralBtn").onclick = guardedDownload(downloadNeuralFile, "neural.ttsn");
 }
@@ -3702,7 +3720,7 @@ async function boot() {
       return null;
     }),
   ]);
-  fetch(new URL("../embed/sizes.json", import.meta.url)).then(response => response.ok ? response.json() : {}).then(sizes => {
+  fetch(embedAssetUrl("sizes.json")).then(response => response.ok ? response.json() : {}).then(sizes => {
     embedSizes = sizes;
     updateEmbedSnippetsUI();
   }).catch(() => {});

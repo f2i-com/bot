@@ -244,7 +244,7 @@ export const AVATAR_PRESETS = /* @__PURE__ */ (() => [
     role: "Website Concierge",
     tagline: "Classic SitePal hostess with headset & warm soprano voice",
     voicePreset: "arctic_slt",
-    voiceOverrides: { gender: "female", pitchHz: 192, speed: 1.05, expressiveness: 1.08, warmth: 0.66 },
+    voiceOverrides: { gender: "female", neuralCharacter: 2, pitchHz: 192, speed: 1.05, expressiveness: 1.08, warmth: 0.66 },
     greeting: "[cheerful] Hi! [wave] Welcome to our website! I'm Aria, your virtual companion. Click below to ask me any question! [wink]",
     avatar: { ...DEFAULT_AVATAR, earrings: "studs", restSmile: 0.25 },
   },
@@ -255,7 +255,7 @@ export const AVATAR_PRESETS = /* @__PURE__ */ (() => [
     role: "Executive Advisor",
     tagline: "Broad-shouldered tailored suit & confident baritone",
     voicePreset: "arctic_bdl",
-    voiceOverrides: { gender: "male", pitchHz: 112, speed: 1.04, expressiveness: 1.0, warmth: 0.62 },
+    voiceOverrides: { gender: "male", neuralCharacter: 1, pitchHz: 112, speed: 1.04, expressiveness: 1.0, warmth: 0.62 },
     greeting: "Hello and welcome! [nod] I'm Marcus. I can walk you through our plans, features, or technical documentation anytime.",
     avatar: {
       ...DEFAULT_AVATAR,
@@ -306,7 +306,7 @@ export const AVATAR_PRESETS = /* @__PURE__ */ (() => [
     role: "Product Support",
     tagline: "Friendly studio sweater, round frames & lively voice",
     voicePreset: "bright",
-    voiceOverrides: { gender: "female", pitchHz: 214, speed: 1.08, expressiveness: 1.18, warmth: 0.72 },
+    voiceOverrides: { gender: "female", neuralCharacter: 4, pitchHz: 214, speed: 1.08, expressiveness: 1.18, warmth: 0.72 },
     greeting: "[happy] Hey there! [wave] Need a quick hand finding something? Just type a question and I'll answer right away! [smile]",
     avatar: {
       ...DEFAULT_AVATAR,
@@ -345,7 +345,7 @@ export const AVATAR_PRESETS = /* @__PURE__ */ (() => [
     role: "Solutions Architect",
     tagline: "Minimalist turtleneck, sculpted beard & resonant voice",
     voicePreset: "arctic_rms",
-    voiceOverrides: { gender: "male", pitchHz: 94, speed: 1.0, expressiveness: 0.96, chestResonance: 0.75 },
+    voiceOverrides: { gender: "male", neuralCharacter: 5, pitchHz: 94, speed: 1.0, expressiveness: 0.96, chestResonance: 0.75 },
     greeting: "[calm] Greetings. I'm Viktor. Ask me how our self-contained WebAssembly architecture runs with zero cloud servers.",
     avatar: {
       ...DEFAULT_AVATAR,
@@ -388,7 +388,7 @@ export const AVATAR_PRESETS = /* @__PURE__ */ (() => [
     role: "Cybernetic Companion",
     tagline: "Synth-porcelain android chassis, holo visor & crisp vocal tract",
     voicePreset: "female",
-    voiceOverrides: { gender: "female", pitchHz: 202, tractLengthCm: 14.1, crispness: 1.28, expressiveness: 0.92 },
+    voiceOverrides: { gender: "female", neuralCharacter: 3, pitchHz: 202, tractLengthCm: 14.1, crispness: 1.28, expressiveness: 0.92 },
     greeting: "Systems online! [tilt] I am Nova Seven, running 100 percent locally inside your browser via WebAssembly.",
     avatar: {
       ...DEFAULT_AVATAR,
@@ -426,7 +426,7 @@ export const AVATAR_PRESETS = /* @__PURE__ */ (() => [
     role: "Knowledge Curator",
     tagline: "Distinguished scholar with classic mustache & warm timbre",
     voicePreset: "deep",
-    voiceOverrides: { gender: "male", pitchHz: 90, speed: 0.95, warmth: 0.82, expressiveness: 1.05 },
+    voiceOverrides: { gender: "male", neuralCharacter: 6, pitchHz: 90, speed: 0.95, warmth: 0.82, expressiveness: 1.05 },
     greeting: "[warmth=0.85] Good day! [bow] I am Professor Arthur. Feel free to inquire about any topic in my AIML knowledge base.",
     avatar: {
       ...DEFAULT_AVATAR,

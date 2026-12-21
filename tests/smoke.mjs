@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { initSync, TTS } from "../vendor/tts/tts.js";
 import { buildSelfContainedBotJs, generateEmbedSnippets } from "../src/embed-builder.js";
 import { enableNeuralVoice, loadNeuralBytes } from "../src/voice-engine.js";
-import { NEURAL_URL, TTS_WASM_URL } from "../src/voice-assets.js";
+import { NEURAL_URL, TTS_WASM_URL, embedAssetUrl } from "../src/voice-assets.js";
 import { embedRuntimeName } from "../src/embed-profile.js";
 import { sampleAvatarMotion } from "../src/avatar-motion.js";
 import { MeshBuilder } from "../src/turntable/geometry.js";
@@ -118,7 +118,9 @@ console.log("1a. Testing neural speech, sound cues, timing and offline downloads
 {
   const model = fs.readFileSync(fileURLToPath(NEURAL_URL));
   const version = fs.readFileSync(path.join(root, "vendor/tts/VERSION"), "utf8").trim();
-  for (const url of [NEURAL_URL, TTS_WASM_URL]) assert.equal(new URL(url).searchParams.get("v"), version);
+  for (const url of [NEURAL_URL, TTS_WASM_URL, embedAssetUrl("bot-embed.js")]) {
+    assert.equal(new URL(url).searchParams.get("v"), version);
+  }
   const fetchOriginal = globalThis.fetch;
   const requests = [];
   const runtime = "https://studio.example/embed.js";
@@ -167,6 +169,20 @@ console.log("1a. Testing neural speech, sound cues, timing and offline downloads
       assert.notDeepEqual(v.speakScript(line).samples, spoken.samples, "The model changes the rendered audio");
       v.free();
     }
+    // A design exported as JSON should sound the same when the widget restores it.
+    const tuned = new TTS("female");
+    const controls = { neuralCharacter: 4, neuralAmount: 0.8, neuralBlend: 0.1, neuralWeight: -0.3, neuralBrightness: 0.25 };
+    tuned.configure(controls);
+    const restored = new TTS(JSON.parse(JSON.stringify(tuned.settings)));
+    for (const [key, value] of Object.entries(controls)) assert.equal(restored.settings[key], value, key);
+    for (const speaker of [tuned, restored]) await enableNeuralVoice(speaker, load);
+    const phrase = "When the last train leaves the station, we can walk home together and watch the lights across the river.";
+    const speech = restored.speakScript(phrase);
+    assert.deepEqual(speech.samples, tuned.speakScript(phrase).samples);
+    assert.equal(speech.words.length, phrase.split(" ").length);
+    assert.equal(speech.visemes.length / speech.visemeFields.length, speech.samples.length / 120);
+    tuned.free();
+    restored.free();
     const urls = { embedJsUrl: runtime };
     const packed = await buildSelfContainedBotJs({ name: "Neural" }, urls);
     const unpack = key => gunzipSync(Buffer.from(packed.match(new RegExp(key + ' = "([^"]+)"'))[1], "base64"));
@@ -1365,6 +1381,7 @@ const sandbox = { console, TextEncoder, TextDecoder, Uint8Array, Float32Array, F
 sandbox.globalThis = sandbox;
 vm.runInNewContext(embedBundleCode, sandbox);
 assert.ok(sandbox.BotComputer, "Expected global BotComputer SDK");
+assert.equal(sandbox.BotComputer.version, JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version);
 assert.equal(typeof sandbox.BotComputer.mount, "function");
 assert.equal(sandbox.BotComputer.AVATAR_PRESETS.length, AVATAR_PRESETS.length);
 assert.deepEqual(Array.from(sandbox.BotComputer.AVATAR_ACTIONS, (action) => action.id), AVATAR_ACTIONS.map((action) => action.id));
@@ -1491,14 +1508,22 @@ console.log("10. Testing the conversation page: stt.wasm hears, the brain answer
   // The starting characters: one for each preset, each with a greeting the voice can say.
   const presets = presetCharacters();
   assert.deepEqual(presets.map((c) => c.id), AVATAR_PRESETS.map((p) => p.id));
+  assert.deepEqual(presets.map(c => c.voice.settings.neuralCharacter).sort(), [1, 2, 3, 4, 5, 6]);
   const v = new TTS("female");
+  v.loadOverlay(fs.readFileSync(fileURLToPath(NEURAL_URL)));
   for (const c of presets) {
     assert.equal(c.voiceEngine, "neural");
     assert.ok(c.persona && c.voice.gender && c.pitchHz > 60 && c.props.about && c.rules === null && c.baseBrain, c.id);
     assert.equal(c.greeting, PRESET_GREETINGS[c.id]);
     const parsed = parseSpeechCues(c.greeting);
-    assert.equal(parsed.wordCount, v.speakScript(parsed.speechText).words.length, c.greeting);
+    v.configure(c.voice.gender);
+    v.configure(c.voice.settings);
+    const spoken = v.speakScript(parsed.speechText);
+    assert.equal(parsed.wordCount, spoken.words.length, c.greeting);
+    assert.ok(spoken.samples.every(Number.isFinite) && spoken.samples.some(x => Math.abs(x) > 0.05), c.id);
   }
+  v.clearOverlay();
+  v.configure("female");
   for (const persona of PERSONALITIES) {
     const line = listeningGreeting("Juno", normalizePersona(persona.id));
     const parsed = parseSpeechCues(line);
